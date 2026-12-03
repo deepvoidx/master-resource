@@ -50,7 +50,7 @@
     <button class="tab-btn" data-tab="preview">🌐 Site Preview</button>
     <button class="tab-btn" data-tab="history">📋 History</button>
     <button class="tab-btn" data-tab="stats">📊 Stats</button>
-    <button class="tab-btn" data-tab="analytics">📈 Analytics</button>
+    <button class="tab-btn" data-tab="favourites">⭐ My Favourites <span id="favs-tab-count"></span></button>
   </div>
 
   <!-- ── HOME TAB ── -->
@@ -94,7 +94,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
         </svg>
-        <input type="search" id="tools-search" placeholder="Search tools…"/>
+        <input type="search" id="tools-search" placeholder="Search tools — starts matching from the first letter…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search tools"/>
       </div>
       <div class="sort-wrap-inline">
         <span class="sort-label-sm">Sort:</span>
@@ -116,6 +116,14 @@
     <div class="sec-hdr">
       <h2>Categories</h2>
       <span class="sec-count" id="cats-count">–</span>
+    </div>
+    <div class="tools-controls">
+      <div class="admin-search" style="flex:1;min-width:180px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+        </svg>
+        <input type="search" id="cats-search" placeholder="Search categories — name, id or philosophy…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search categories"/>
+      </div>
     </div>
     <div id="cats-loading" class="flex center gap8" style="padding:20px;justify-content:center;">
       <div class="spinner"></div><span style="color:var(--mute);">Loading categories…</span>
@@ -169,29 +177,30 @@
     </div>
   </div>
 
-  <!-- ── ANALYTICS TAB ── -->
-  <div class="tab-content" id="tab-analytics">
-    <div class="sec-hdr"><h2>Visitor Analytics</h2></div>
-
-    <!-- GoatCounter URL config -->
-    <div class="analytics-url-bar">
-      <label style="font-size:.76rem;color:var(--mute);white-space:nowrap;">GoatCounter URL:</label>
-      <input type="url" id="analytics-url" placeholder="https://yoursite.goatcounter.com" autocomplete="off"/>
-      <button class="btn btn-primary btn-sm" id="analytics-load-btn">Load</button>
+  <!-- ── MY FAVOURITES TAB (admin-only; stored in this browser, never published) ── -->
+  <div class="tab-content" id="tab-favourites">
+    <div class="sec-hdr">
+      <h2>My Favourites</h2>
+      <span class="sec-count" id="favs-count">–</span>
+      <div class="ml-auto flex gap8">
+        <button class="btn btn-ghost btn-sm" id="fav-io-btn" title="Backup / restore your favourites">⇅ Backup</button>
+        <button class="btn btn-primary btn-sm" id="fav-add-btn">＋ Add tools</button>
+      </div>
     </div>
-
-    <div id="analytics-setup" class="analytics-info">
-      <h3>🔢 How to set up free visitor analytics</h3>
-      <p><strong>Step 1:</strong> Sign up for free at <a href="https://www.goatcounter.com" target="_blank" rel="noopener">goatcounter.com</a> — no cookies, privacy-friendly, free for personal use.</p>
-      <p><strong>Step 2:</strong> During signup, choose a site code (e.g. <code>masterresource</code>). Your dashboard URL will be <code>https://masterresource.goatcounter.com</code></p>
-      <p><strong>Step 3:</strong> Add the tracking script to your <code>index.html</code> just before <code>&lt;/body&gt;</code>:</p>
-      <p><code>&lt;script data-goatcounter="https://yourcode.goatcounter.com/count" async src="//gc.zgo.at/count.js"&gt;&lt;/script&gt;</code></p>
-      <p><strong>Step 4:</strong> Paste your GoatCounter dashboard URL above and click Load. You will see page views, visitor countries, referrers, and visit times — all in real time.</p>
-      <p style="color:#f87171;font-size:.74rem;">Note: GitHub Pages is static — no server-side analytics. GoatCounter is the best free option that actually works.</p>
+    <p class="fav-note">Private to you: saved in this browser only, never written to the site or the repo. Tools come from the same list as the public page.</p>
+    <div class="tools-controls">
+      <div class="admin-search" style="flex:1;min-width:180px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+        </svg>
+        <input type="search" id="favs-search" placeholder="Search your favourites…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search favourites"/>
+      </div>
     </div>
-
-    <div id="analytics-frame-wrap" class="hidden">
-      <iframe id="analytics-frame" class="analytics-iframe" title="Analytics"></iframe>
+    <div id="favs-missing" class="fav-missing hidden"></div>
+    <div id="favs-list" class="fav-grid"></div>
+    <div id="favs-empty" class="empty-state hidden">
+      <div class="empty-icon">⭐</div>
+      <div>No favourites yet — tap ☆ on any tool in the Tools tab, or use “＋ Add tools”.</div>
     </div>
   </div>
   <!-- ── Floating Add Tool button ── -->
@@ -287,6 +296,10 @@
       <div id="cm-id-row"><label>ID (slug, no spaces) *</label><input id="cm-id" type="text" maxlength="40" placeholder="ai-assistants"/></div>
       <div><label>Label (full name) *</label><input id="cm-label" type="text" maxlength="60" placeholder="AI Assistants & Chatbots"/></div>
       <div><label>Short label (for filter button)</label><input id="cm-short" type="text" maxlength="20" placeholder="Assistants"/></div>
+      <div>
+        <label for="cm-desc">Description / philosophy <span style="opacity:.7">(what belongs here, what doesn't)</span></label>
+        <textarea id="cm-desc" maxlength="400" rows="3" placeholder="e.g. Tools you talk to in natural language to get answers or work done. Image/video generators go elsewhere."></textarea>
+      </div>
       <div><label>Icon (emoji)</label><input id="cm-icon" type="text" maxlength="4" placeholder="🤖"/></div>
       <div>
         <label>Colour</label>
@@ -340,6 +353,39 @@
     <div class="modal-actions">
       <button class="btn btn-ghost" id="bn-cancel">Cancel</button>
       <button class="btn btn-primary" id="bn-save">Apply New Tag</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── favourites: add-tools picker ── -->
+<div class="modal-bg hidden" id="fav-add-modal">
+  <div class="modal-box" style="width:min(560px,100%);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+      <div class="modal-title" style="margin-bottom:0;">⭐ Add to My Favourites</div>
+      <button id="fav-add-x" style="background:none;border:none;color:var(--mute);cursor:pointer;font-size:1.3rem;line-height:1;padding:4px 6px;" title="Close" aria-label="Close">✕</button>
+    </div>
+    <div class="admin-search" style="margin-bottom:10px;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+      </svg>
+      <input type="search" id="fav-add-search" placeholder="Search all tools…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search tools to add"/>
+    </div>
+    <div id="fav-add-list" class="fav-pick-list"></div>
+    <div class="modal-actions"><button class="btn btn-primary" id="fav-add-done">Done</button></div>
+  </div>
+</div>
+
+<!-- ── favourites: backup / restore ── -->
+<div class="modal-bg hidden" id="fav-io-modal">
+  <div class="modal-box" style="width:min(520px,100%);">
+    <div class="modal-title">⇅ Backup / Restore Favourites</div>
+    <p style="font-size:.78rem;color:var(--mute);margin-bottom:10px;">Favourites live in this browser only. Copy the text below to move them to another device, or paste a backup here and import (merges with what you have).</p>
+    <textarea id="fav-io-text" rows="7" spellcheck="false" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.72rem;"></textarea>
+    <div id="fav-io-msg" style="font-size:.76rem;min-height:16px;margin-top:8px;color:var(--mute);"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="fav-io-close">Close</button>
+      <button class="btn btn-ghost" id="fav-io-copy">Copy</button>
+      <button class="btn btn-primary" id="fav-io-import">Import</button>
     </div>
   </div>
 </div>

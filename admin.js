@@ -82,7 +82,7 @@ function logout() {
 
   historyLoaded = false;
   var spinner = '<div class="flex center gap8" style="padding:20px;justify-content:center;"><div class="spinner"></div><span style="color:var(--mute);">Loading\u2026</span></div>';
-  ['pending-list','tools-list','cats-list','history-list'].forEach(function(id){
+  ['pending-list','tools-list','cats-list','history-list','favs-list'].forEach(function(id){
     var el=document.getElementById(id); if(el){el.innerHTML='';el.classList.add('hidden');}
   });
   ['pending-loading','tools-loading','cats-loading','history-loading'].forEach(function(id){
@@ -123,7 +123,8 @@ function apiHeaders() {
 
 function apiGet(path) {
   return fetch('https://api.github.com/repos/'+GH.owner+'/'+GH.repo+'/contents/'+path+'?ref='+GH.branch, {
-    headers: apiHeaders()
+    headers: apiHeaders(),
+    cache: 'no-store'
   }).then(function(r){
     if (!r.ok) return r.text().then(function(t){ throw new Error(r.status+': '+t); });
     return r.json().then(function(d){
@@ -226,11 +227,13 @@ function updateTabCounts() {
   var el2 = document.getElementById('cats-tab-count');
   if (el1) el1.innerHTML = tc ? '<span class="badge-count">'+tc+'</span>' : '';
   if (el2) el2.innerHTML = cc ? '<span class="badge-count">'+cc+'</span>' : '';
+  var el3 = document.getElementById('favs-tab-count');
+  if (el3) el3.innerHTML = (typeof favs !== 'undefined' && favs.length) ? '<span class="badge-count">'+favs.length+'</span>' : '';
 }
 
 // ── Call after any data mutation to keep stats current ──
 function maybeRefreshStats() {
-  if (S.activeTab === 'stats') renderStats();
+  if (S.toolsData) renderStats();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -258,11 +261,13 @@ function loadData() {
     }).then(function(d){ if(d){ S.pendingData = d.content; S.pendingSha = d.sha; } }),
     Promise.resolve()
   ]).then(function(){
+    S.loadedAt = new Date();
     renderPending();
     renderTools();
     renderCategories();
+    renderFavourites();
     updateTabCounts();
-    if (S.activeTab==='stats') renderStats();
+    renderStats();
     if (S.activeTab==='history') fetchHistory();
   }).catch(function(e){
     toast('Failed to load data: ' + e.message, '❌');
@@ -330,7 +335,12 @@ function commitNow() {
 function wireUndoListeners() {
   var undoBtn  = document.getElementById('ut-undo');
   var closeBtn = document.getElementById('ut-close');
-  if (undoBtn)  undoBtn.addEventListener('click', function(){ cancelUndo(); toast('Action undone','↩️'); });
+  if (undoBtn)  undoBtn.addEventListener('click', function(){
+    var pa = S._pendingAction;           // grab before cancelUndo() clears it
+    cancelUndo();
+    if (pa && typeof pa.onRevert === 'function') pa.onRevert();   // restore the snapshot so UI + stats match GitHub again
+    toast('Action undone','↩️');
+  });
   if (closeBtn) closeBtn.addEventListener('click', function(){ commitNow(); });
 }
 
@@ -607,6 +617,77 @@ document.getElementById('bulk-reject-btn').addEventListener('click', function(){
 // ═══════════════════════════════════════════════════════
 var toolsSearchQ = '';
 
+// ── Search helpers: prefix-first, matches from the very first letter ──
+function normSearch(s) {
+  s = String(s||'').toLowerCase();
+  try { s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g,''); } catch(e){}
+  return s;
+}
+function toolHost(url) {
+  var u = String(url||'').trim();
+  try { return new URL(/^https?:\/\//i.test(u) ? u : 'https://'+u).hostname.replace(/^www\./i,'').toLowerCase(); }
+  catch(e){ return normSearch(u.replace(/^https?:\/\//i,'').replace(/^www\./i,'').split('/')[0]); }
+}
+function toolCatIds(t) {
+  return Array.isArray(t.categories) && t.categories.length ? t.categories : (t.category ? [t.category] : []);
+}
+function wordStarts(hay, q) {
+  var w = hay.split(/[^a-z0-9]+/);
+  for (var i = 0; i < w.length; i++) if (w[i] && w[i].indexOf(q) === 0) return true;
+  return false;
+}
+// field score: starts-with > a word starts with > contains (contains needs 2+ chars)
+function scoreText(hay, q, base) {
+  if (!hay) return 0;
+  if (hay.indexOf(q) === 0) return base;
+  if (wordStarts(hay, q)) return base - 10;
+  if (q.length >= 2 && hay.indexOf(q) !== -1) return base - 30;
+  return 0;
+}
+function toolTermScore(t, term, catMap) {
+  var tagOnly = term.charAt(0) === '#';
+  if (tagOnly) term = term.slice(1);
+  if (!term) return 1;
+  var best = 0, s, i;
+  var multi = term.length >= 2;   // a single letter only looks at names / domains, so the list narrows immediately
+  if (multi) {
+    var tags = t.tags || [];
+    for (i = 0; i < tags.length; i++) { s = scoreText(normSearch(tags[i]), term, 60); if (s > best) best = s; }
+  }
+  if (tagOnly) return best;
+  s = scoreText(normSearch(t.name), term, 100); if (s > best) best = s;
+  var host = toolHost(t.url);
+  s = multi ? scoreText(host, term, 70) : (host.indexOf(term) === 0 ? 70 : 0); if (s > best) best = s;
+  if (multi) {
+    var ids = toolCatIds(t);
+    for (i = 0; i < ids.length; i++) {
+      var c = catMap[ids[i]] || {};
+      s = scoreText(normSearch((c.label||'')+' '+(c.short||'')+' '+ids[i]), term, 55); if (s > best) best = s;
+    }
+  }
+  if (term.length >= 3 && normSearch(t.description).indexOf(term) !== -1 && best < 20) best = 20;
+  return best;
+}
+// every typed word must match something; higher = better
+function toolSearchScore(t, q, catMap) {
+  var terms = normSearch(q).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return 1;
+  var total = 0;
+  for (var i = 0; i < terms.length; i++) {
+    var s = toolTermScore(t, terms[i], catMap);
+    if (!s) return 0;
+    total += s;
+  }
+  return total;
+}
+var toolsRenderRaf = 0;
+function scheduleToolsRender(q) {
+  toolsSearchQ = q;
+  if (toolsRenderRaf) return;
+  toolsRenderRaf = requestAnimationFrame(function(){ toolsRenderRaf = 0; renderTools(toolsSearchQ); });
+}
+
+
 function renderTools(q) {
   q = (q !== undefined) ? q : toolsSearchQ;
   toolsSearchQ = q;
@@ -618,13 +699,20 @@ function renderTools(q) {
   var tools = (S.toolsData && S.toolsData.tools) ? S.toolsData.tools : [];
   document.getElementById('tools-count').textContent = tools.length; updateTabCounts();
 
-  var filtered = tools.filter(function(t){
+  var catMap = {};
+  ((S.toolsData && S.toolsData.categories) || []).forEach(function(c){ catMap[c.id] = c; });
+  var rank = new Map();
+  var filtered = tools.filter(function(t, i){
     if (!q) return true;
-    var allCatIds = Array.isArray(t.categories)&&t.categories.length ? t.categories : (t.category?[t.category]:[]);
-    return (t.name+' '+(t.description||'')+' '+allCatIds.join(' ')+' '+(t.url||'')).toLowerCase().includes(q.toLowerCase());
+    var sc = toolSearchScore(t, q, catMap);
+    if (sc > 0) rank.set(t, { s:sc, i:i });
+    return sc > 0;
   });
-  // Sort / Filter
   filtered = filtered.slice();
+  if (q && S.toolsSortMode === 'default') {
+    filtered.sort(function(a, b){ var ra = rank.get(a), rb = rank.get(b); return (rb.s - ra.s) || (ra.i - rb.i); });
+  }
+  // Sort / Filter
   if (S.toolsSortMode === 'new') {
     var now = new Date();
     filtered = filtered.filter(function(t){ return !!(t.newUntil && new Date(t.newUntil) > now); });
@@ -636,6 +724,7 @@ function renderTools(q) {
     filtered.reverse();
   }
 
+  document.getElementById('tools-count').textContent = q ? (filtered.length + ' of ' + tools.length) : tools.length;
   list.innerHTML = '';
   if (!filtered.length) {
     list.innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><div>No tools found</div></div>';
@@ -663,6 +752,7 @@ function renderTools(q) {
         '<div class="tool-row-meta">'+esc(catMetaStr)+'&nbsp;·&nbsp;'+esc((tool.url||'').replace(/^https?:\/\//,'').split('/')[0])+'</div>' +
       '</div>' +
       '<div class="tool-row-badge">'+esc(tool.tags&&tool.tags.length?'#'+tool.tags.slice(0,2).join(' #'):'–')+'</div>' +
+      '<button class="btn btn-ghost btn-sm fav-star'+(favIndex(tool)!==-1?' on':'')+'" data-action="fav" title="'+(favIndex(tool)!==-1?'Remove from My Favourites':'Add to My Favourites')+'" aria-label="Toggle favourite" aria-pressed="'+(favIndex(tool)!==-1)+'">'+(favIndex(tool)!==-1?'★':'☆')+'</button>' +
       '<button class="btn btn-ghost btn-sm" data-action="expand" style="font-size:.9rem;">⌄</button>' +
       '<button class="btn btn-ghost btn-sm" title="Edit">✎</button>' +
       '<button class="btn btn-danger btn-sm" title="Delete">🗑</button>';
@@ -674,6 +764,31 @@ function renderTools(q) {
     // Inline edit panel
     var inlineEdit = document.createElement('div');
     inlineEdit.className = 'inline-edit';
+    wrapper.appendChild(row);
+    wrapper.appendChild(inlineEdit);
+    list.appendChild(wrapper);
+
+    // Expand/collapse
+    row.querySelector('[data-action=expand]').addEventListener('click', function(e){
+      e.stopPropagation();
+      buildInlineEdit();
+      var open = inlineEdit.classList.toggle('open');
+      this.textContent = open ? '⌃' : '⌄';
+    });
+
+    row.querySelector('[data-action=fav]').addEventListener('click', function(e){
+      e.stopPropagation();
+      var on = favToggle(tool);
+      this.textContent = on ? '★' : '☆';
+      this.classList.toggle('on', on);
+      this.setAttribute('aria-pressed', String(on));
+      this.title = on ? 'Remove from My Favourites' : 'Add to My Favourites';
+      toast(on ? 'Added to My Favourites' : 'Removed from My Favourites', on ? '⭐' : '☆');
+    });
+
+    var inlineBuilt = false;
+    function buildInlineEdit() {
+      if (inlineBuilt) return; inlineBuilt = true;
     var selCats = Array.isArray(tool.categories)&&tool.categories.length ? tool.categories : (tool.category?[tool.category]:[]);
     var catOpts = (S.toolsData.categories||[]).map(function(c){
       var chk = selCats.indexOf(c.id)!==-1;
@@ -706,17 +821,6 @@ function renderTools(q) {
         if(e.target.tagName==='INPUT'){lbl.classList.toggle('checked',e.target.checked);return;}
         e.preventDefault(); var cb=lbl.querySelector('input'); cb.checked=!cb.checked; lbl.classList.toggle('checked',cb.checked);
       });
-    });
-
-    wrapper.appendChild(row);
-    wrapper.appendChild(inlineEdit);
-    list.appendChild(wrapper);
-
-    // Expand/collapse
-    row.querySelector('[data-action=expand]').addEventListener('click', function(e){
-      e.stopPropagation();
-      var open = inlineEdit.classList.toggle('open');
-      this.textContent = open ? '⌃' : '⌄';
     });
 
     // Inline save
@@ -760,6 +864,8 @@ function renderTools(q) {
       inlineEdit.classList.remove('open');
       row.querySelector('[data-action=expand]').textContent='⌄';
     });
+
+    }
 
     row.querySelector('[title=Edit]').addEventListener('click', function(e){
       e.stopPropagation(); openToolModal(idx);
@@ -1319,31 +1425,56 @@ document.querySelectorAll('.sort-btn-sm').forEach(function(btn){
     renderTools(toolsSearchQ);
   });
 });
-document.getElementById('tools-search').addEventListener('input', function(){ renderTools(this.value); });
+(function(){
+  var ts = document.getElementById('tools-search');
+  ts.addEventListener('input',  function(){ scheduleToolsRender(this.value); });
+  ts.addEventListener('search', function(){ scheduleToolsRender(this.value); });
+  ts.addEventListener('keydown', function(e){ if (e.key === 'Escape' && this.value) { this.value = ''; scheduleToolsRender(''); } });
+})();
 
 // ═══════════════════════════════════════════════════════
 // ── CATEGORIES TAB ──
 // ═══════════════════════════════════════════════════════
 var editCatIdx = -1;
+var catsSearchQ = '';
+var catsRenderRaf = 0;
 
-function renderCategories() {
+function catMatches(cat, q) {
+  var terms = normSearch(q).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  var fields = [
+    [normSearch(cat.label), 100], [normSearch(cat.short), 90], [normSearch(cat.id), 80],
+    [normSearch(cat.description), 0]
+  ];
+  return terms.every(function(term){
+    for (var i = 0; i < 3; i++) if (scoreText(fields[i][0], term, fields[i][1]) > 0) return true;
+    return term.length >= 3 && fields[3][0].indexOf(term) !== -1;   // philosophy text only for 3+ chars
+  });
+}
+
+function renderCategories(q) {
+  q = (q !== undefined) ? q : catsSearchQ;
+  catsSearchQ = q;
   var loading = document.getElementById('cats-loading');
   var list = document.getElementById('cats-list');
   loading.classList.add('hidden');
   list.classList.remove('hidden');
 
   var cats = (S.toolsData && S.toolsData.categories) ? S.toolsData.categories : [];
+  var shownCats = 0;
   document.getElementById('cats-count').textContent = cats.length; updateTabCounts();
   list.innerHTML = '';
 
   cats.forEach(function(cat, idx){
+    if (q && !catMatches(cat, q)) return;
+    shownCats++;
     var toolCount = S.toolsData.tools.filter(function(t){
       if (Array.isArray(t.categories) && t.categories.length) return t.categories.indexOf(cat.id)!==-1;
       return t.category===cat.id;
     }).length;
     var sc = safeColor(cat.color);
-    var isFirst = idx === 0;
-    var isLast  = idx === cats.length - 1;
+    var isFirst = idx === 0 || !!q;                 // reordering is disabled while a search filter is active
+    var isLast  = idx === cats.length - 1 || !!q;
     var row = document.createElement('div');
     row.className = 'cat-row glass';
     row.innerHTML =
@@ -1351,6 +1482,7 @@ function renderCategories() {
       '<div style="flex:1;min-width:0;">' +
         '<div style="font-weight:600;color:#ddddf0;font-size:.88rem;">'+esc(cat.label)+'</div>' +
         '<div style="font-size:.72rem;color:var(--mute);">ID: '+esc(cat.id)+'&nbsp;·&nbsp;'+toolCount+' tools</div>' +
+        '<div class="cat-desc'+(cat.description?'':' empty')+'"'+(cat.description?' title="'+esc(cat.description)+'"':'')+'>'+(cat.description?esc(cat.description):'No philosophy yet — tap ✎ to describe what belongs here.')+'</div>' +
       '</div>' +
       '<div style="width:14px;height:14px;border-radius:50%;background:'+sc+';flex-shrink:0;"></div>' +
       '<div class="cat-move-btns">' +
@@ -1364,13 +1496,24 @@ function renderCategories() {
     row.querySelector('.cat-move-dn').addEventListener('click', function(){ if(!isLast)  moveCat(idx, idx+1); });
     row.querySelector('[title=Edit]').addEventListener('click', function(){ openCatModal(idx); });
     row.querySelector('[title=Delete]').addEventListener('click', function(){
-      if (toolCount>0 && !confirm(toolCount+' tools use this category. Still delete it?')) return;
+      var soloCount = S.toolsData.tools.filter(function(t){ var ids = toolCatIds(t); return ids.length && ids.every(function(x){ return x === cat.id; }); }).length;
+      if (toolCount>0 && !confirm(toolCount+' tools use this category'+(soloCount ? ' ('+soloCount+' of them have no other category and will become uncategorised, hidden on the public site until you re-assign them)' : '')+'. Still delete it?')) return;
       if (!confirm('Delete category "'+cat.label+'"?')) return;
       deleteCat(idx);
     });
     list.appendChild(row);
   });
+  if (q) document.getElementById('cats-count').textContent = shownCats + ' of ' + cats.length;
+  if (!shownCats) list.innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><div>No categories found</div></div>';
 }
+
+(function(){
+  var cs = document.getElementById('cats-search');
+  function go(v){ catsSearchQ = v; if (catsRenderRaf) return; catsRenderRaf = requestAnimationFrame(function(){ catsRenderRaf = 0; renderCategories(catsSearchQ); }); }
+  cs.addEventListener('input',  function(){ go(this.value); });
+  cs.addEventListener('search', function(){ go(this.value); });
+  cs.addEventListener('keydown', function(e){ if (e.key === 'Escape' && this.value) { this.value = ''; go(''); } });
+})();
 
 function moveCat(fromIdx, toIdx) {
   var snap = JSON.parse(JSON.stringify(S.toolsData));
@@ -1396,6 +1539,7 @@ function openCatModal(idx) {
   document.getElementById('cm-id').disabled = !isNew;
   document.getElementById('cm-label').value = cat.label||'';
   document.getElementById('cm-short').value = cat.short||'';
+  document.getElementById('cm-desc').value = cat.description||'';
   document.getElementById('cm-icon').value = cat.icon||'';
   document.getElementById('cm-color').value = cat.color||'#6c63ff';
   document.getElementById('cm-color-text').value = cat.color||'#6c63ff';
@@ -1426,6 +1570,7 @@ document.getElementById('cm-save').addEventListener('click', function(){
   var short = sanitize(document.getElementById('cm-short').value,20);
   var icon  = sanitize(document.getElementById('cm-icon').value,4);
   var color = document.getElementById('cm-color').value;
+  var desc  = sanitize(String(document.getElementById('cm-desc').value||'').replace(/\s+/g,' '),400);
   var errEl = document.getElementById('cm-err');
 
   if (!id)    { errEl.textContent='ID required.'; return; }
@@ -1438,36 +1583,49 @@ document.getElementById('cm-save').addEventListener('click', function(){
   }
 
   var cat = { id:id, label:label, short:short||label, icon:icon||'📦', color:color };
+  if (desc) cat.description = desc;
   var btn = document.getElementById('cm-save');
   btn.disabled=true; btn.textContent='Saving…'; errEl.textContent='';
 
   var isNew = editCatIdx===-1;
+  var prevCat = isNew ? null : JSON.parse(JSON.stringify(S.toolsData.categories[editCatIdx]));
   if (isNew) { S.toolsData.categories.push(cat); }
-  else { S.toolsData.categories[editCatIdx] = Object.assign(S.toolsData.categories[editCatIdx], cat); }
+  else {
+    S.toolsData.categories[editCatIdx] = Object.assign(S.toolsData.categories[editCatIdx], cat);
+    if (!desc) delete S.toolsData.categories[editCatIdx].description;   // cleared in the form = removed
+  }
 
   apiPut('tools.json', S.toolsData, S.toolsSha, (isNew?'Add':'Edit')+' category: '+label)
     .then(function(res){
       S.toolsSha=res.content.sha;
       toast((isNew?'Added':'Updated')+' category "'+label+'"','✅');
       btn.disabled=false; btn.textContent='Save Category';
-      closeCatModal(); renderCategories(); maybeRefreshStats();
+      closeCatModal(); renderCategories(); renderTools(); maybeRefreshStats();
     })
     .catch(function(e){
       btn.disabled=false; btn.textContent='Save Category';
       errEl.textContent='Error: '+e.message;
-      if(isNew) S.toolsData.categories.pop();
+      if(isNew) S.toolsData.categories.pop(); else if (prevCat) S.toolsData.categories[editCatIdx] = prevCat;
     });
 });
 
 function deleteCat(idx) {
   var cat = S.toolsData.categories[idx];
   var snap = JSON.parse(JSON.stringify(S.toolsData));
-  S.toolsData.categories.splice(idx,1); renderCategories(); maybeRefreshStats();
+  S.toolsData.categories.splice(idx,1);
+  S.toolsData.tools.forEach(function(t){
+    var ids = toolCatIds(t);
+    if (ids.indexOf(cat.id) === -1) return;
+    var rest = ids.filter(function(x){ return x !== cat.id; });
+    if (rest.length) { t.category = rest[0]; if (rest.length > 1) t.categories = rest; else delete t.categories; }
+    else { t.category = ''; delete t.categories; }          // now uncategorised (shown in Stats)
+  });
+  renderCategories(); renderTools(); maybeRefreshStats();
   scheduleWithUndo(
     'Category "'+cat.label+'" will be deleted in 10s…',
     function(){ return apiPut('tools.json',S.toolsData,S.toolsSha,'Delete category: '+cat.label).then(function(r){S.toolsSha=r.content.sha;}); },
     function(){ toast('Deleted category','🗑️'); maybeRefreshStats(); },
-    function(){ S.toolsData=snap; renderCategories(); maybeRefreshStats(); }
+    function(){ S.toolsData=snap; renderCategories(); renderTools(); maybeRefreshStats(); }
   );
 }
 
@@ -1513,7 +1671,7 @@ document.querySelectorAll('.tab-btn').forEach(function(btn){
       historyLoaded = false;
       fetchHistory();
     }
-    if (tab === 'analytics') initAnalyticsTab();
+    if (tab === 'favourites') renderFavourites();
     if (tab === 'preview') {
       requestAnimationFrame(function(){
         var activeBtn = document.querySelector('.device-btn.active');
@@ -1630,45 +1788,286 @@ document.querySelectorAll('.device-btn').forEach(function(btn){
   });
 });
 
-// ── Analytics tab ─────────────────────────────────────────────
-function initAnalyticsTab() {
-  var savedUrl = localStorage.getItem('mr_analytics_url') || '';
-  var inp = document.getElementById('analytics-url');
-  if (inp && savedUrl && !inp.value) inp.value = savedUrl;
-  if (savedUrl) loadAnalyticsFrame(savedUrl);
+// ═══════════════════════════════════════════════════════
+// ── MY FAVOURITES (admin-only; kept in this browser, never published) ──
+// ═══════════════════════════════════════════════════════
+var FAV_KEY = 'mr_admin_favs_v1';
+var favs = [];
+var favsSearchQ = '';
+var favAddQ = '';
+
+// Stable identity for a tool: host + path of its URL (name if it has no URL)
+function favKey(tool) {
+  var raw = String((tool && tool.url) || '').trim();
+  if (!raw) return 'n:' + String((tool && tool.name) || '').toLowerCase().slice(0, 100);
+  try {
+    var p = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+    if (!/[a-z0-9]/i.test(p.hostname)) throw new Error('no host');       // junk URLs such as "." fall back to the name key
+    return (p.hostname.replace(/^www\./i, '') + p.pathname.replace(/\/+$/, '')).toLowerCase().slice(0, 300);
+  } catch (e) { return 'n:' + String((tool && tool.name) || '').toLowerCase().slice(0, 100); }
+}
+// Storage is untrusted input: validate shape, length and duplicates
+function favClean(arr) {
+  var out = [], seen = Object.create(null);
+  if (!Array.isArray(arr)) return out;
+  arr.forEach(function(x){
+    if (!x || typeof x.k !== 'string') return;
+    var k = x.k.slice(0, 300);
+    if (!k || seen[k]) return;
+    seen[k] = true;
+    out.push({ k:k, n:String(x.n || '').replace(/[\x00-\x1F\x7F]/g, '').slice(0, 100) });
+  });
+  return out.slice(0, 2000);
+}
+function favLoad() { try { return favClean(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')); } catch (e) { return []; } }
+function favSave() {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); return true; }
+  catch (e) { toast('Could not save favourites — browser storage is blocked', '⚠️'); return false; }
+}
+favs = favLoad();
+// one-off cleanup: the removed Analytics tab stored a URL here
+try { localStorage.removeItem('mr_analytics_url'); } catch (e) {}
+
+function favIndex(tool) {
+  var k = favKey(tool);
+  for (var i = 0; i < favs.length; i++) if (favs[i].k === k) return i;
+  return -1;
+}
+// returns true when the tool is now a favourite
+function favToggle(tool) {
+  var i = favIndex(tool), on = (i === -1);
+  if (on) favs.push({ k:favKey(tool), n:String(tool.name || '').slice(0, 100) });
+  else favs.splice(i, 1);
+  favSave(); updateTabCounts(); renderFavourites();
+  return on;
+}
+// If a tool's URL was edited, re-link the saved item by name so it is not lost
+function favSync() {
+  if (!S.toolsData) return;
+  var keys = Object.create(null), names = Object.create(null), changed = false;
+  (S.toolsData.tools || []).forEach(function(t){
+    keys[favKey(t)] = true;
+    var n = String(t.name || '').toLowerCase();
+    if (!names[n]) names[n] = t;
+  });
+  favs.forEach(function(f){
+    if (keys[f.k]) return;
+    var t = names[String(f.n || '').toLowerCase()];
+    if (!t) return;
+    var nk = favKey(t);
+    if (nk !== f.k && !favs.some(function(o){ return o !== f && o.k === nk; })) { f.k = nk; changed = true; }
+  });
+  if (changed) favSave();
 }
 
-function loadAnalyticsFrame(url) {
-  var frame    = document.getElementById('analytics-frame');
-  var wrap     = document.getElementById('analytics-frame-wrap');
-  var setup    = document.getElementById('analytics-setup');
-  if (!frame || !url) return;
-  // Sanitize: only allow https:// goatcounter.com URLs (no XSS via localStorage)
-  url = url.trim().replace(/\/+$/, '');
-  try {
-    var parsed = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url);
-    if (parsed.protocol !== 'https:') throw new Error('https only');
-    url = parsed.href;
-  } catch(e) {
-    toast('Invalid analytics URL — must be https://', '⚠️');
+function favShare(name, desc, url) {
+  var full = name + ' — ' + (desc || '') + (url ? '\n' + url : '');
+  if (navigator.share) { navigator.share({ title:name, text:desc || '', url:url }).catch(function(){}); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(full).then(function(){ toast('Copied to clipboard', '📋'); }, function(){ toast('Copy failed', '⚠️'); });
+  } else toast('Sharing not supported on this browser', '⚠️');
+}
+
+// Same card as the public page: accent bar, name (+New), description, domain link, actions
+function buildFavCard(tool) {
+  var cats = S.toolsData.categories || [];
+  var pc = cats.find(function(c){ return c.id === toolCatIds(tool)[0]; }) || {};
+  var card = document.createElement('div');
+  card.className = 'fcard';
+  card.style.setProperty('--ca', safeColor(pc.color));
+  var href = safeHref(tool.url), linked = !!tool.url && href !== '#blocked';
+  if (linked) { card.setAttribute('data-url', href); card.setAttribute('role', 'link'); card.setAttribute('tabindex', '0'); }
+
+  var nameEl = document.createElement('div'); nameEl.className = 'fcard-name'; nameEl.textContent = tool.name || '';
+  if (tool.newUntil && new Date(tool.newUntil) > new Date()) {
+    var b = document.createElement('span'); b.className = 'fcard-new'; b.textContent = 'New'; nameEl.appendChild(b);
+  }
+  var descEl = document.createElement('div'); descEl.className = 'fcard-desc'; descEl.textContent = tool.description || '';
+  card.appendChild(nameEl); card.appendChild(descEl);
+
+  if (linked) {
+    var a = document.createElement('a');
+    a.className = 'fcard-link'; a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = toolHost(tool.url) + ' \u2197';
+    card.appendChild(a);
+  } else {
+    var nl = document.createElement('span'); nl.className = 'fcard-nolink'; nl.textContent = 'No link'; card.appendChild(nl);
+  }
+  var act = document.createElement('div'); act.className = 'fcard-actions';
+  if (linked) {
+    var sh = document.createElement('button'); sh.type = 'button'; sh.className = 'fcard-btn'; sh.textContent = '\u2197\uFE0E Share';
+    sh.addEventListener('click', function(e){ e.stopPropagation(); favShare(tool.name, tool.description, href); });
+    act.appendChild(sh);
+  }
+  var rm = document.createElement('button'); rm.type = 'button'; rm.className = 'fcard-btn rm'; rm.textContent = '★ Remove';
+  rm.addEventListener('click', function(e){ e.stopPropagation(); favToggle(tool); renderTools(toolsSearchQ); toast('Removed from My Favourites', '☆'); });
+  act.appendChild(rm);
+  card.appendChild(act);
+  return card;
+}
+
+function renderFavourites() {
+  var list = document.getElementById('favs-list');
+  if (!list) return;
+  var empty = document.getElementById('favs-empty'), missEl = document.getElementById('favs-missing');
+  var cnt = document.getElementById('favs-count');
+  list.innerHTML = '';
+  if (!S.toolsData) { empty.classList.add('hidden'); missEl.classList.add('hidden'); return; }
+  favSync();
+  var byKey = Object.create(null);
+  (S.toolsData.tools || []).forEach(function(t){ var k = favKey(t); if (!byKey[k]) byKey[k] = t; });
+  var items = [], missing = 0;
+  favs.forEach(function(f){ var t = byKey[f.k]; if (t) items.push(t); else missing++; });
+  items.reverse();                                   // newest favourite first
+  var q = favsSearchQ, shown = items;
+  if (q) {
+    var catMap = {}; (S.toolsData.categories || []).forEach(function(c){ catMap[c.id] = c; });
+    shown = items.filter(function(t){ return toolSearchScore(t, q, catMap) > 0; });
+  }
+  if (cnt) cnt.textContent = q ? (shown.length + ' of ' + items.length) : items.length;
+  updateTabCounts();
+
+  if (missing) {
+    missEl.classList.remove('hidden'); missEl.innerHTML = '';
+    var m = document.createElement('span');
+    m.textContent = '⚠ ' + missing + ' saved favourite' + (missing > 1 ? 's' : '') + ' no longer match a tool in the catalogue (deleted or renamed).';
+    var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn-ghost btn-sm'; btn.textContent = 'Clear them';
+    btn.addEventListener('click', function(){
+      favs = favs.filter(function(f){ return !!byKey[f.k]; }); favSave(); updateTabCounts(); renderFavourites();
+    });
+    missEl.appendChild(m); missEl.appendChild(btn);
+  } else missEl.classList.add('hidden');
+
+  empty.classList.toggle('hidden', shown.length > 0);
+  if (!shown.length) {
+    empty.innerHTML = q ? '<div class="empty-icon">🔍</div><div>No favourites match your search</div>'
+                        : '<div class="empty-icon">⭐</div><div>No favourites yet — tap ☆ on any tool in the Tools tab, or use “＋ Add tools”.</div>';
     return;
   }
-  frame.src = url;
-  wrap.classList.remove('hidden');
-  setup.style.display = 'none';
-  localStorage.setItem('mr_analytics_url', url);
+  var frag = document.createDocumentFragment();
+  shown.forEach(function(t){ frag.appendChild(buildFavCard(t)); });
+  list.appendChild(frag);
 }
 
-document.getElementById('analytics-load-btn').addEventListener('click', function(){
-  var url = (document.getElementById('analytics-url').value || '').trim();
-  if (!url) { toast('Enter your GoatCounter URL first', '⚠️'); return; }
-  if (!/^https?:\/\//.test(url)) url = 'https://' + url;
-  loadAnalyticsFrame(url);
+// card click / keyboard — same behaviour as the public page
+document.getElementById('favs-list').addEventListener('click', function(e){
+  if (e.target.closest('button') || e.target.closest('a')) return;
+  var c = e.target.closest('.fcard[data-url]'); if (!c) return;
+  window.open(c.getAttribute('data-url'), '_blank', 'noopener,noreferrer');
+});
+document.getElementById('favs-list').addEventListener('keydown', function(e){
+  if (e.key !== 'Enter' || e.target.closest('button') || e.target.closest('a')) return;
+  var c = e.target.closest('.fcard[data-url]'); if (!c) return;
+  window.open(c.getAttribute('data-url'), '_blank', 'noopener,noreferrer');
+});
+(function(){
+  var fs = document.getElementById('favs-search');
+  function go(v){ favsSearchQ = v; renderFavourites(); }
+  fs.addEventListener('input',  function(){ go(this.value); });
+  fs.addEventListener('search', function(){ go(this.value); });
+  fs.addEventListener('keydown', function(e){ if (e.key === 'Escape' && this.value) { this.value = ''; go(''); } });
+})();
+
+// ── add-tools picker ──
+function renderFavPicker() {
+  var list = document.getElementById('fav-add-list');
+  var tools = (S.toolsData && S.toolsData.tools) || [];
+  var catMap = {}; ((S.toolsData && S.toolsData.categories) || []).forEach(function(c){ catMap[c.id] = c; });
+  var rows = [];
+  tools.forEach(function(t, i){
+    var sc = favAddQ ? toolSearchScore(t, favAddQ, catMap) : 1;
+    if (sc > 0) rows.push({ t:t, s:sc, i:i });
+  });
+  if (favAddQ) rows.sort(function(a, b){ return (b.s - a.s) || (a.i - b.i); });
+  list.innerHTML = '';
+  if (!rows.length) { list.innerHTML = '<div class="empty-state" style="padding:24px 10px;"><div>No tools found</div></div>'; return; }
+  var frag = document.createDocumentFragment();
+  rows.forEach(function(r){
+    var t = r.t;
+    var lbl = document.createElement('label'); lbl.className = 'fav-pick-row';
+    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = favIndex(t) !== -1;
+    cb.addEventListener('change', function(){ var on = favToggle(t); cb.checked = on; renderTools(toolsSearchQ); });
+    var nm = document.createElement('span'); nm.className = 'fav-pick-name'; nm.textContent = t.name || '';
+    var hs = document.createElement('span'); hs.className = 'fav-pick-host'; hs.textContent = toolHost(t.url);
+    lbl.appendChild(cb); lbl.appendChild(nm); lbl.appendChild(hs);
+    frag.appendChild(lbl);
+  });
+  list.appendChild(frag);
+}
+function openFavPicker() {
+  if (!S.toolsData) { toast('Data is still loading', '⏳'); return; }
+  favAddQ = ''; document.getElementById('fav-add-search').value = '';
+  renderFavPicker();
+  document.getElementById('fav-add-modal').classList.remove('hidden');
+  setTimeout(function(){ document.getElementById('fav-add-search').focus(); }, 60);
+}
+function closeFavPicker() { document.getElementById('fav-add-modal').classList.add('hidden'); renderFavourites(); }
+document.getElementById('fav-add-btn').addEventListener('click', openFavPicker);
+document.getElementById('fav-add-done').addEventListener('click', closeFavPicker);
+document.getElementById('fav-add-x').addEventListener('click', closeFavPicker);
+document.getElementById('fav-add-modal').addEventListener('click', function(e){ if (e.target === this) closeFavPicker(); });
+(function(){
+  var ps = document.getElementById('fav-add-search'), raf = 0;
+  function go(v){ favAddQ = v; if (raf) return; raf = requestAnimationFrame(function(){ raf = 0; renderFavPicker(); }); }
+  ps.addEventListener('input',  function(){ go(this.value); });
+  ps.addEventListener('search', function(){ go(this.value); });
+})();
+
+// ── backup / restore (browser storage is per-device) ──
+function favIoMsg(t, bad) { var m = document.getElementById('fav-io-msg'); m.textContent = t; m.style.color = bad ? '#f87171' : 'var(--mute)'; }
+document.getElementById('fav-io-btn').addEventListener('click', function(){
+  document.getElementById('fav-io-text').value = JSON.stringify({ v:1, favourites:favs }, null, 1);
+  favIoMsg(favs.length + ' favourite(s) in this browser.');
+  document.getElementById('fav-io-modal').classList.remove('hidden');
+});
+function closeFavIo() { document.getElementById('fav-io-modal').classList.add('hidden'); }
+document.getElementById('fav-io-close').addEventListener('click', closeFavIo);
+document.getElementById('fav-io-modal').addEventListener('click', function(e){ if (e.target === this) closeFavIo(); });
+document.getElementById('fav-io-copy').addEventListener('click', function(){
+  var ta = document.getElementById('fav-io-text');
+  ta.value = JSON.stringify({ v:1, favourites:favs }, null, 1);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(ta.value).then(function(){ favIoMsg('Copied.'); }, function(){ ta.select(); favIoMsg('Select all and copy manually.', true); });
+  } else { ta.select(); favIoMsg('Select all and copy manually.', true); }
+});
+document.getElementById('fav-io-import').addEventListener('click', function(){
+  var raw = document.getElementById('fav-io-text').value;
+  if (raw.length > 400000) { favIoMsg('That is too large to be a favourites backup.', true); return; }
+  var data;
+  try { data = JSON.parse(raw); } catch (e) { favIoMsg('Not valid JSON.', true); return; }
+  var arr = Array.isArray(data) ? data : (data && data.favourites);
+  var clean = favClean(arr);
+  if (!clean.length) { favIoMsg('No valid favourites found in that text.', true); return; }
+  var before = favs.length;
+  favs = favClean(favs.concat(clean));
+  favSave(); updateTabCounts(); renderFavourites(); renderTools(toolsSearchQ);
+  favIoMsg('Imported — ' + (favs.length - before) + ' new, ' + favs.length + ' total.');
 });
 
-document.getElementById('analytics-url').addEventListener('keydown', function(e){
-  if (e.key === 'Enter') document.getElementById('analytics-load-btn').click();
-});
+// ── Category philosophy hint: shown on hover (desktop) / tap (mobile) of any category chip ──
+(function(){
+  var hint = document.createElement('div');
+  hint.id = 'cat-hint'; hint.setAttribute('role', 'status'); hint.setAttribute('aria-live', 'polite');
+  document.body.appendChild(hint);
+  var timer;
+  function hide() { hint.classList.remove('show'); }
+  function show(chip) {
+    var inp = chip.querySelector('input');
+    if (!inp || !S.toolsData) return;
+    var cat = (S.toolsData.categories || []).find(function(c){ return c.id === inp.value; });
+    if (!cat) return;                                  // e.g. the "Mark as New" chips
+    hint.innerHTML = '';
+    var b = document.createElement('b'); b.textContent = (cat.icon || '') + ' ' + (cat.label || cat.id);
+    var d = document.createElement('span');
+    d.textContent = cat.description ? cat.description : 'No philosophy written yet — add one from the Categories tab (✎).';
+    hint.appendChild(b); hint.appendChild(d);
+    hint.classList.add('show');
+    clearTimeout(timer); timer = setTimeout(hide, 6000);
+  }
+  document.addEventListener('mouseover', function(e){ var c = e.target.closest && e.target.closest('.cat-check'); if (c) show(c); });
+  document.addEventListener('mouseout',  function(e){ var c = e.target.closest && e.target.closest('.cat-check'); if (c) { clearTimeout(timer); timer = setTimeout(hide, 250); } });
+  document.addEventListener('click',     function(e){ var c = e.target.closest && e.target.closest('.cat-check'); if (c) show(c); else hide(); });
+})();
 
 // ═══════════════════════════════════════════════════════
 // ── HISTORY TAB ──
@@ -1850,23 +2249,32 @@ function fetchHistory() {
 // ═══════════════════════════════════════════════════════
 function renderStats() {
   var el = document.getElementById('stats-content');
+  if (!el) return;
   if (!S.toolsData) {
     el.innerHTML='<div class="empty-state"><div class="empty-icon">⏳</div><div>Loading data…</div></div>';
     loadData().then(function(){ renderStats(); });
     return;
   }
+  // Everything below is derived from the live in-memory lists on every call.
   var tools = S.toolsData.tools || [];
   var cats  = S.toolsData.categories || [];
   var pending = (S.pendingData&&S.pendingData.pending) ? S.pendingData.pending.filter(function(i){return i.status==='pending';}).length : 0;
-  var catCounts = {};
+  var catCounts = Object.create(null);
   cats.forEach(function(c){ catCounts[c.id]=0; });
+  var uncategorised = 0, newCount = 0, now = new Date();
   tools.forEach(function(t){
-    // Use full categories array if present, else fall back to primary category
-    var tCats = Array.isArray(t.categories) && t.categories.length ? t.categories : (t.category ? [t.category] : []);
-    tCats.forEach(function(cid){ if(catCounts[cid]!==undefined) catCounts[cid]++; });
+    var seen = Object.create(null), hit = false;
+    toolCatIds(t).forEach(function(cid){
+      if (seen[cid] || !(cid in catCounts)) return;   // ignore duplicates and ids of deleted categories
+      seen[cid] = true; catCounts[cid]++; hit = true;
+    });
+    if (!hit) uncategorised++;
+    if (t.newUntil && new Date(t.newUntil) > now) newCount++;
   });
-  var maxC = Math.max.apply(null, cats.map(function(c){return catCounts[c.id]||0;})) || 1;
-  var sorted = cats.slice().sort(function(a,b){return (catCounts[b.id]||0)-(catCounts[a.id]||0);});
+  var emptyCats = cats.filter(function(c){ return !catCounts[c.id]; }).length;
+  var rows = cats.map(function(c, i){ return { cat:c, count:catCounts[c.id]||0, i:i }; })
+                  .sort(function(a,b){ return (b.count-a.count) || (a.i-b.i); });
+  var maxC = Math.max(uncategorised, rows.length ? rows[0].count : 0) || 1;
   var recent = tools.slice(-6).reverse();
 
   var html =
@@ -1874,14 +2282,20 @@ function renderStats() {
       '<div class="stat-card"><div class="stat-card-num">'+tools.length+'</div><div class="stat-card-label">Total Tools</div></div>' +
       '<div class="stat-card"><div class="stat-card-num">'+cats.length+'</div><div class="stat-card-label">Categories</div></div>' +
       '<div class="stat-card"><div class="stat-card-num">'+pending+'</div><div class="stat-card-label">Pending</div></div>' +
-      '<div class="stat-card"><div class="stat-card-num">'+recent.length+'</div><div class="stat-card-label">Recently Added</div></div>' +
+      '<div class="stat-card"><div class="stat-card-num">'+newCount+'</div><div class="stat-card-label">Tagged New</div></div>' +
+      '<div class="stat-card"><div class="stat-card-num">'+emptyCats+'</div><div class="stat-card-label">Empty Categories</div></div>' +
+      '<div class="stat-card'+(uncategorised?' warn':'')+'"><div class="stat-card-num">'+uncategorised+'</div><div class="stat-card-label">Uncategorised</div></div>' +
     '</div>' +
     '<h2 style="margin-bottom:12px;font-size:.88rem;color:#c0c0d8;">Tools per Category</h2>' +
     '<div class="bar-chart">';
 
-  sorted.forEach(function(cat){
-    var count=catCounts[cat.id]||0;
-    var pct=Math.round((count/maxC)*100);
+  if (uncategorised) {
+    html+='<div class="bar-row"><div class="bar-label" title="Tools with no valid category — hidden on the public site">⚠&nbsp;Uncategorised</div>'+
+      '<div class="bar-track"><div class="bar-fill warn-bar" style="width:0%;" data-pct="'+Math.round((uncategorised/maxC)*100)+'"></div></div>'+
+      '<div class="bar-count">'+uncategorised+'</div></div>';
+  }
+  rows.forEach(function(r){
+    var cat=r.cat, count=r.count, pct=Math.round((count/maxC)*100);
     html+='<div class="bar-row"><div class="bar-label" title="'+esc(cat.label)+'">'+esc(cat.icon||'')+'&nbsp;'+esc(cat.short||cat.label)+'</div>'+
       '<div class="bar-track"><div class="bar-fill" style="width:0%;background:'+safeColor(cat.color||'#6c63ff')+'" data-pct="'+pct+'"></div></div>'+
       '<div class="bar-count">'+count+'</div></div>';
@@ -1889,11 +2303,14 @@ function renderStats() {
 
   html+='</div><h2 style="margin:20px 0 12px;font-size:.88rem;color:#c0c0d8;">Recently Added</h2><div class="recent-tools-grid">';
   recent.forEach(function(t){
-    var cat=(cats.find(function(c){return c.id===t.category;})||{});
+    var first = toolCatIds(t)[0];
+    var cat=(cats.find(function(c){return c.id===first;})||{});
     html+='<div class="recent-tool-card glass"><div class="recent-tool-name">'+esc(t.name)+'</div>'+
-      '<div class="recent-tool-cat">'+esc(cat.icon||'')+'&nbsp;'+esc(cat.short||cat.label||t.category||'–')+'</div></div>';
+      '<div class="recent-tool-cat">'+esc(cat.icon||'')+'&nbsp;'+esc(cat.short||cat.label||'Uncategorised')+'</div></div>';
   });
   html+='</div>';
+  html+='<div class="stats-foot">A tool in several categories is counted once in each, so bar totals can exceed Total Tools. ' +
+    (S.loadedAt ? 'Loaded from GitHub at '+esc(S.loadedAt.toLocaleTimeString())+'; ' : '') + 'edits you make here update these numbers instantly.</div>';
   el.innerHTML=html;
   requestAnimationFrame(function(){ requestAnimationFrame(function(){
     el.querySelectorAll('.bar-fill').forEach(function(b){
