@@ -4,8 +4,8 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
 <meta name="robots" content="noindex,nofollow"/>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com https://winter-art-8e2b.anshtripathi872.workers.dev; img-src 'self' data: https:; frame-src https://deepvoidx.github.io; object-src 'none'; base-uri 'self';"/>
-<title>Admin — Master Resource</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://api.github.com https://winter-art-8e2b.anshtripathi872.workers.dev; img-src 'self' data: https:; frame-src https://deepvoidx.github.io; object-src 'none'; base-uri 'self';"/>
+<title>Admin — Mr. Resource</title>
 <link rel="stylesheet" href="admin.css"/>
 </head>
 <body>
@@ -45,6 +45,7 @@
     <div id="tab-indicator"></div>
     <button class="tab-btn active" data-tab="home">🏠 Home</button>
     <button class="tab-btn" data-tab="pending">⏳ Pending <span id="pending-count"></span></button>
+    <button class="tab-btn" data-tab="feedback">💬 Feedback <span id="fb-tab-count"></span></button>
     <button class="tab-btn" data-tab="tools">🛠 Tools <span id="tools-tab-count"></span></button>
     <button class="tab-btn" data-tab="categories">🗂 Categories <span id="cats-tab-count"></span></button>
     <button class="tab-btn" data-tab="preview">🌐 Site Preview</button>
@@ -57,7 +58,7 @@
   <div class="tab-content active" id="tab-home">
     <div style="padding:48px 24px;text-align:center;">
       <div style="font-size:2.4rem;margin-bottom:16px;">⚡</div>
-      <h2 style="font-size:1.4rem;font-weight:700;color:#eeeef8;margin:0 0 10px;">Welcome to Master Resource Admin</h2>
+      <h2 style="font-size:1.4rem;font-weight:700;color:#eeeef8;margin:0 0 10px;">Welcome to Mr. Resource Admin</h2>
       <p style="font-size:.88rem;color:var(--mute);max-width:420px;margin:0 auto;line-height:1.7;">
         Use the tabs above to manage tools, review pending submissions, edit categories, and monitor site changes.
       </p>
@@ -79,6 +80,31 @@
     <div id="pending-empty" class="empty-state hidden">
       <div class="empty-icon">✓</div>
       <div>No pending submissions</div>
+    </div>
+  </div>
+
+  <!-- ── FEEDBACK TAB ── -->
+  <div class="tab-content" id="tab-feedback">
+    <div class="sec-hdr">
+      <h2>User Feedback</h2>
+      <span class="sec-count" id="fb-count">–</span>
+      <button class="btn btn-ghost btn-sm ml-auto" id="fb-markall-btn">✓ Mark all read</button>
+    </div>
+    <div class="tools-controls">
+      <div class="sort-wrap-inline">
+        <span class="sort-label-sm">Show:</span>
+        <button class="sort-btn-sm active" data-fbf="all">All</button>
+        <button class="sort-btn-sm" data-fbf="new">Unread</button>
+        <button class="sort-btn-sm" data-fbf="read">Read</button>
+      </div>
+    </div>
+    <div id="fb-loading" class="flex center gap8" style="padding:20px;justify-content:center;">
+      <div class="spinner"></div><span style="color:var(--mute);">Loading feedback…</span>
+    </div>
+    <div id="fb-list" class="hidden"></div>
+    <div id="fb-empty" class="empty-state hidden">
+      <div class="empty-icon">💬</div>
+      <div id="fb-empty-text">No feedback yet</div>
     </div>
   </div>
 
@@ -252,6 +278,8 @@
       <div><label>Name *</label><input id="tm-name" type="text" maxlength="100" placeholder="Tool name"/></div>
       <div><label>URL *</label><input id="tm-url" type="url" maxlength="500" placeholder="https://example.com"/></div>
       <div><label>Description</label><input id="tm-desc" type="text" maxlength="400" placeholder="Short description of the tool"/></div>
+      <div><label>⚠ Warning label <span style="opacity:.7">(tag text — empty = “Warning”)</span></label><input id="tm-warn-label" type="text" maxlength="16" placeholder="Warning"/></div>
+      <div><label>⚠ Warning text <span style="opacity:.7">(empty = tool is not flagged)</span></label><textarea id="tm-warn" maxlength="400" rows="3" placeholder="Why this tool is risky — shown in a highlighted box on the card"></textarea></div>
       <div>
         <label>Categories (select one or more)</label>
         <div id="tm-cats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;"></div>

@@ -259,10 +259,13 @@ function loadData() {
       // pending.json might not exist yet
       S.pendingData = { pending:[] }; S.pendingSha = null;
     }).then(function(d){ if(d){ S.pendingData = d.content; S.pendingSha = d.sha; } }),
+    apiGet('feedback.json').then(function(d){ S.feedbackData = d.content; S.feedbackSha = d.sha; })
+      .catch(function(){ S.feedbackData = { feedback:[] }; S.feedbackSha = null; }),   // file may not exist yet
     favLoadRemote()
   ]).then(function(){
     S.loadedAt = new Date();
     renderPending();
+    renderFeedback();
     renderTools();
     renderCategories();
     renderFavourites();
@@ -692,6 +695,14 @@ function byScoreThenName(a, b) {
 var WARN_RE = /^\s*(?:\u26A0\uFE0F?\s*)?SECURITY WARNING\s*:\s*/i;
 function isWarnDesc(d) { return WARN_RE.test(String(d||'')); }
 function stripWarn(d) { return String(d||'').replace(WARN_RE, ''); }
+// effective warning of a tool: editable `warning` (+ optional `warningLabel`) first, legacy description prefix as fallback
+function toolWarn(t) {
+  if (!t) return null;
+  if (t.warning) return { text:String(t.warning), label:String(t.warningLabel||'Warning').slice(0,16), legacy:false };
+  var m = WARN_RE.exec(String(t.description||''));
+  return m ? { text:String(t.description).slice(m[0].length), label:'Warning', legacy:true } : null;
+}
+function toolDescForEdit(t) { var w = toolWarn(t); return (w && w.legacy) ? '' : String((t && t.description) || ''); }
 var toolsRenderRaf = 0;
 function scheduleToolsRender(q) {
   toolsSearchQ = q;
@@ -760,7 +771,7 @@ function renderTools(q) {
     }
     row.innerHTML =
       '<div style="flex:1;min-width:0;">' +
-        '<div class="tool-row-name"><span class="tool-row-name-text">'+esc(tool.name)+'</span>'+(isToolNew?'<span class="tool-row-new">NEW</span><span class="tool-row-new-days">'+esc(newDaysLeft)+'</span>':'')+(isWarnDesc(tool.description)?'<span class="tool-row-warn" title="Security warning — see the description">\u26A0 Warning</span>':'')+'</div>' +
+        '<div class="tool-row-name"><span class="tool-row-name-text">'+esc(tool.name)+'</span>'+(isToolNew?'<span class="tool-row-new">NEW</span><span class="tool-row-new-days">'+esc(newDaysLeft)+'</span>':'')+(toolWarn(tool)?'<span class="tool-row-warn" title="Security warning — open the editor to read or change it">\u26A0 '+esc(toolWarn(tool).label)+'</span>':'')+'</div>' +
         '<div class="tool-row-meta">'+esc(catMetaStr)+'&nbsp;·&nbsp;'+esc((tool.url||'').replace(/^https?:\/\//,'').split('/')[0])+'</div>' +
       '</div>' +
       '<div class="tool-row-badge">'+esc(tool.tags&&tool.tags.length?'#'+tool.tags.slice(0,2).join(' #'):'–')+'</div>' +
@@ -810,7 +821,9 @@ function renderTools(q) {
       '<div class="ie-grid">' +
         '<div><label>Name</label><input class="ie-name" type="text" value="'+esc(tool.name)+'" maxlength="100"/></div>' +
         '<div><label>URL</label><input class="ie-url" type="url" value="'+esc(tool.url||'')+'" maxlength="500"/></div>' +
-        '<div style="grid-column:1/-1"><label>Description</label><input class="ie-desc" type="text" value="'+esc(tool.description||'')+'" maxlength="400"/></div>' +
+        '<div style="grid-column:1/-1"><label>Description</label><input class="ie-desc" type="text" value="'+esc(toolDescForEdit(tool))+'" maxlength="400"/></div>' +
+        '<div><label>⚠ Warning label <span style="opacity:.7">(tag text — empty = “Warning”)</span></label><input class="ie-warn-label" type="text" maxlength="16" placeholder="Warning" value="'+esc(toolWarn(tool)&&toolWarn(tool).label!=='Warning'?toolWarn(tool).label:'')+'"/></div>' +
+        '<div style="grid-column:1/-1"><label>⚠ Warning text <span style="opacity:.7">(empty = tool is not flagged)</span></label><textarea class="ie-warn" maxlength="400" rows="2">'+esc(toolWarn(tool)?toolWarn(tool).text:'')+'</textarea></div>' +
         '<div style="grid-column:1/-1"><label>Tags</label><input class="ie-tags" type="text" value="'+esc((tool.tags||[]).join(', '))+'"/></div>' +
         '<div style="grid-column:1/-1"><label>Categories</label><div class="pend-cats ie-cats">'+catOpts+'</div></div>' +
         '<div style="grid-column:1/-1"><label>New Tag</label>' +
@@ -840,6 +853,8 @@ function renderTools(q) {
       var nv = sanitize(inlineEdit.querySelector('.ie-name').value,100);
       var ru = inlineEdit.querySelector('.ie-url').value;
       var dv = sanitize(inlineEdit.querySelector('.ie-desc').value,400);
+      var wTxt = sanitize(String(inlineEdit.querySelector('.ie-warn').value||'').replace(/\s+/g,' '),400);
+      var wLbl = sanitize(inlineEdit.querySelector('.ie-warn-label').value,16);
       var tv = inlineEdit.querySelector('.ie-tags').value;
       var ee = inlineEdit.querySelector('.ie-err');
       var ur = validateURL(ru);
@@ -850,6 +865,7 @@ function renderTools(q) {
       if(!cats.length){ee.textContent='Select a category.';return;}
       var tags=tv.split(',').map(function(t){return t.trim().replace(/^#/,'').toLowerCase().slice(0,30);}).filter(Boolean).slice(0,15);
       var updated={name:nv,description:dv,url:ur.url,category:cats[0],tags:tags};
+      if(wTxt){ updated.warning=wTxt; if(wLbl && wLbl.toLowerCase()!=='warning') updated.warningLabel=wLbl; }   // editable warning travels with the tool
       if(cats.length>1) updated.categories=cats;
       // Handle new-tag toggle in inline edit
       var ieNewChk = inlineEdit.querySelector('.ie-new-check');
@@ -916,7 +932,10 @@ function openToolModal(idx) {
     var tool = S.toolsData.tools[idx];
     document.getElementById('tm-name').value = tool.name || '';
     document.getElementById('tm-url').value  = tool.url  || '';
-    document.getElementById('tm-desc').value = tool.description || '';
+    var wI = toolWarn(tool);
+    document.getElementById('tm-desc').value = toolDescForEdit(tool);
+    document.getElementById('tm-warn').value = wI ? wI.text : '';
+    document.getElementById('tm-warn-label').value = (wI && wI.label !== 'Warning') ? wI.label : '';
     document.getElementById('tm-tags').value = (tool.tags||[]).join(', ');
 
     // New tag
@@ -953,7 +972,7 @@ function openToolModal(idx) {
       ? Math.round((new Date(tool.newUntil) - Date.now()) / 86400000)
       : 0;
     S._editSnap = JSON.stringify({
-      name: tool.name||'', url: tool.url||'', desc: tool.description||'',
+      name: tool.name||'', url: tool.url||'', desc: toolDescForEdit(tool), warn: wI ? wI.text : '', wlabel: (wI && wI.label !== 'Warning') ? wI.label : '',
       tags: (tool.tags||[]).join(', '),
       cats: (Array.isArray(tool.categories)&&tool.categories.length ? tool.categories : (tool.category?[tool.category]:[])).slice().sort().join(','),
       newUntil: !!(tool.newUntil && new Date(tool.newUntil) > new Date()),
@@ -1089,6 +1108,8 @@ document.getElementById('tm-save').addEventListener('click', function(){
   var nameVal=sanitize(document.getElementById('tm-name').value,100);
   var rawUrl=document.getElementById('tm-url').value;
   var desc=sanitize(document.getElementById('tm-desc').value,400);
+  var warnTxt=sanitize(String(document.getElementById('tm-warn').value||'').replace(/\s+/g,' '),400);
+  var warnLbl=sanitize(document.getElementById('tm-warn-label').value,16);
   var tagsRaw=document.getElementById('tm-tags').value;
   var urlRes=validateURL(rawUrl);
   if(!nameVal){errEl.textContent='Name required.';return;}
@@ -1104,7 +1125,7 @@ document.getElementById('tm-save').addEventListener('click', function(){
   var newExp=document.getElementById('tm-new-expires');
   var selectedDays = (newChk&&newChk.checked&&newExp) ? (parseInt(newExp.value,10)||30) : 0;
   var nowSnap=JSON.stringify({
-    name:nameVal,url:urlRes.url,desc:desc,tags:tags.join(', '),
+    name:nameVal,url:urlRes.url,desc:desc,warn:warnTxt,wlabel:(warnTxt&&warnLbl&&warnLbl.toLowerCase()!=='warning')?warnLbl:'',tags:tags.join(', '),
     cats:catIds.slice().sort().join(','),
     newUntil:nowNew,
     expiryDays:selectedDays
@@ -1112,6 +1133,7 @@ document.getElementById('tm-save').addEventListener('click', function(){
   if(nowSnap===S._editSnap){errEl.textContent='No changes to save.';return;}
 
   var tool={name:nameVal,description:desc,url:urlRes.url,category:catIds[0],tags:tags};
+  if(warnTxt){ tool.warning=warnTxt; if(warnLbl && warnLbl.toLowerCase()!=='warning') tool.warningLabel=warnLbl; }   // editable warning travels with the tool
   if(catIds.length>1) tool.categories=catIds;
   if(newChk&&newChk.checked&&newExp){
     var days=parseInt(newExp.value,10)||30;
@@ -1733,6 +1755,7 @@ document.querySelectorAll('.tab-btn').forEach(function(btn){
       fetchHistory();
     }
     if (tab === 'favourites') renderFavourites();
+    if (tab === 'feedback') loadFeedback();
     if (tab === 'preview') {
       requestAnimationFrame(function(){
         var activeBtn = document.querySelector('.device-btn.active');
@@ -1740,6 +1763,109 @@ document.querySelectorAll('.tab-btn').forEach(function(btn){
         applyPreviewDevice(device);
       });
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════
+// FEEDBACK TAB  (feedback.json — written by the Worker, read/managed here)
+// ═══════════════════════════════════════════════════════
+var fbFilter = 'all';
+var FB_CAT_LABELS = { idea:'💡 Idea', bug:'🐞 Bug', tool:'🛠 Tool issue', other:'💬 Other' };
+
+// Always re-read the file right before writing, so feedback that arrived meanwhile is never overwritten.
+function fbMutate(label, mutator) {
+  return apiGet('feedback.json')
+    .catch(function(e){ if (/^404/.test(String(e.message))) return { content:{ feedback:[] }, sha:null }; throw e; })
+    .then(function(d){
+      var data = (d.content && Array.isArray(d.content.feedback)) ? d.content : { feedback:[] };
+      mutator(data);
+      return apiPut('feedback.json', data, d.sha, label).then(function(res){ S.feedbackData = data; S.feedbackSha = res.content.sha; });
+    });
+}
+
+function loadFeedback() {
+  renderFeedback();                                   // show cached copy immediately, then refresh
+  return apiGet('feedback.json')
+    .then(function(d){ S.feedbackData = d.content; S.feedbackSha = d.sha; })
+    .catch(function(e){
+      if (/^404/.test(String(e.message))) { S.feedbackData = { feedback:[] }; S.feedbackSha = null; }
+      else toast('Could not refresh feedback: ' + e.message, '⚠️');
+    })
+    .then(renderFeedback);
+}
+
+function renderFeedback() {
+  var list = document.getElementById('fb-list');
+  if (!list) return;
+  var loading = document.getElementById('fb-loading'), empty = document.getElementById('fb-empty');
+  var all = (S.feedbackData && Array.isArray(S.feedbackData.feedback)) ? S.feedbackData.feedback : [];
+  var unread = all.filter(function(x){ return x.status !== 'read'; }).length;
+  var tabEl = document.getElementById('fb-tab-count');
+  if (tabEl) tabEl.innerHTML = unread ? '<span class="badge-count">'+unread+'</span>' : '';
+  if (!S.feedbackData) return;                        // still loading
+  loading.classList.add('hidden');
+
+  var items = all.slice().sort(function(a, b){ return String(b.submittedAt||'').localeCompare(String(a.submittedAt||'')); });
+  var shown = items.filter(function(x){ return fbFilter === 'all' || (fbFilter === 'new' ? x.status !== 'read' : x.status === 'read'); });
+  document.getElementById('fb-count').textContent = fbFilter === 'all' ? (all.length + (unread ? ' · ' + unread + ' unread' : '')) : (shown.length + ' of ' + all.length);
+  document.getElementById('fb-markall-btn').disabled = !unread;
+
+  list.innerHTML = '';
+  if (!shown.length) {
+    list.classList.add('hidden'); empty.classList.remove('hidden');
+    document.getElementById('fb-empty-text').textContent = all.length ? 'Nothing in this view' : 'No feedback yet';
+    return;
+  }
+  empty.classList.add('hidden'); list.classList.remove('hidden');
+
+  shown.forEach(function(item){
+    var isNew = item.status !== 'read';
+    var card = document.createElement('div');
+    card.className = 'fb-card glass' + (isNew ? ' unread' : '');
+    var head = document.createElement('div'); head.className = 'fb-head';
+    var cat = document.createElement('span'); cat.className = 'fb-cat'; cat.textContent = FB_CAT_LABELS[item.category] || FB_CAT_LABELS.other;
+    head.appendChild(cat);
+    if (isNew) { var nb = document.createElement('span'); nb.className = 'fb-new'; nb.textContent = 'NEW'; head.appendChild(nb); }
+    var meta = document.createElement('span'); meta.className = 'fb-meta';
+    var when = item.submittedAt ? new Date(item.submittedAt) : null;
+    meta.textContent = (item.name ? item.name + ' · ' : '') + (when && !isNaN(when) ? when.toLocaleString() : '');
+    head.appendChild(meta);
+    var msg = document.createElement('div'); msg.className = 'fb-msg'; msg.textContent = String(item.message || '');   // textContent: user text is never parsed as HTML
+    var acts = document.createElement('div'); acts.className = 'fb-actions';
+    var tg = document.createElement('button'); tg.className = 'btn btn-ghost btn-sm'; tg.textContent = isNew ? '✓ Mark read' : '↺ Mark unread';
+    var del = document.createElement('button'); del.className = 'btn btn-danger btn-sm'; del.textContent = '🗑 Delete';
+    acts.appendChild(tg); acts.appendChild(del);
+    card.appendChild(head); card.appendChild(msg); card.appendChild(acts);
+    list.appendChild(card);
+
+    tg.addEventListener('click', function(){
+      tg.disabled = true;
+      fbMutate((isNew ? 'Mark feedback read' : 'Mark feedback unread'), function(data){
+        data.feedback.forEach(function(x){ if (x.id === item.id) x.status = isNew ? 'read' : 'new'; });
+      }).then(renderFeedback).catch(function(e){ tg.disabled = false; toast('Error: ' + e.message, '❌'); });
+    });
+    del.addEventListener('click', function(){
+      if (!confirm('Delete this feedback permanently?')) return;
+      del.disabled = true;
+      fbMutate('Delete feedback', function(data){
+        data.feedback = data.feedback.filter(function(x){ return x.id !== item.id; });
+      }).then(function(){ renderFeedback(); toast('Feedback deleted', '🗑️'); })
+        .catch(function(e){ del.disabled = false; toast('Error: ' + e.message, '❌'); });
+    });
+  });
+}
+
+document.getElementById('fb-markall-btn').addEventListener('click', function(){
+  var btn = this; btn.disabled = true;
+  fbMutate('Mark all feedback read', function(data){ data.feedback.forEach(function(x){ x.status = 'read'; }); })
+    .then(function(){ renderFeedback(); toast('All feedback marked read', '✅'); })
+    .catch(function(e){ btn.disabled = false; toast('Error: ' + e.message, '❌'); });
+});
+document.querySelectorAll('[data-fbf]').forEach(function(b){
+  b.addEventListener('click', function(){
+    fbFilter = b.getAttribute('data-fbf');
+    document.querySelectorAll('[data-fbf]').forEach(function(x){ x.classList.toggle('active', x === b); });
+    renderFeedback();
   });
 });
 
@@ -1986,10 +2112,12 @@ function buildFavCard(tool) {
   if (tool.newUntil && new Date(tool.newUntil) > new Date()) {
     var b = document.createElement('span'); b.className = 'fcard-new'; b.textContent = 'New'; nameEl.appendChild(b);
   }
-  var warn = isWarnDesc(tool.description);
-  if (warn) { var wb = document.createElement('span'); wb.className = 'fcard-warn'; wb.textContent = '\u26A0 Warning'; nameEl.appendChild(wb); card.classList.add('is-warn'); }
-  var descEl = document.createElement('div'); descEl.className = 'fcard-desc' + (warn ? ' is-warn' : ''); descEl.textContent = warn ? stripWarn(tool.description) : (tool.description || ''); if (!warn && tool.description) descEl.title = tool.description;
-  card.appendChild(nameEl); card.appendChild(descEl);
+  var wInfo = toolWarn(tool);
+  if (wInfo) { var wb = document.createElement('span'); wb.className = 'fcard-warn'; wb.textContent = '\u26A0 ' + wInfo.label; nameEl.appendChild(wb); card.classList.add('is-warn'); }
+  var dText = (wInfo && wInfo.legacy) ? '' : (tool.description || '');
+  var descEl = document.createElement('div'); descEl.className = 'fcard-desc'; descEl.textContent = dText; if (dText) descEl.title = dText;
+  card.appendChild(nameEl); if (dText || !wInfo) card.appendChild(descEl);
+  if (wInfo) { var wEl = document.createElement('div'); wEl.className = 'fcard-warnbox'; wEl.textContent = wInfo.text; card.appendChild(wEl); }
 
   if (linked) {
     var a = document.createElement('a');

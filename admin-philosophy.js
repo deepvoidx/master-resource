@@ -1,4 +1,4 @@
-/* Master Resource — category philosophy (admin-only reference).
+/* Mr. Resource — category philosophy (admin-only reference).
    Permanent, lives in code. Edit here to change the rules; keys must match category ids in tools.json.
    Fields: summary (one line, shown in hover hint) · purpose · belongs[] · not[] (with where it goes instead) · test · flags · note (optional audit leads) */
 window.MR_PHILOSOPHY = {
@@ -23,7 +23,7 @@ window.MR_PHILOSOPHY = {
  },
  "ai-directories": {
   "summary": "Curated lists/indexes OF AI tools. Meta-resources, not tools you use to produce something.",
-  "purpose": "Discovery layers. These exist so that Master Resource users can find tools this directory does not carry. Keep this category tiny: every entry competes with the site itself, so only include directories that add something this one cannot.",
+  "purpose": "Discovery layers. These exist so that Mr. Resource users can find tools this directory does not carry. Keep this category tiny: every entry competes with the site itself, so only include directories that add something this one cannot.",
   "belongs": [
    "Large searchable indexes of AI tools (There's An AI For That)",
    "Benchmark / arena style leaderboards that rank models for discovery",
@@ -34,7 +34,7 @@ window.MR_PHILOSOPHY = {
    "General 'free stuff' hubs not specific to AI (-> utilities)",
    "Dev-focused awesome-lists (-> dev)"
   ],
-  "test": "Would a user who finds a tool here be able to find something they could NOT find by browsing the rest of Master Resource? If the answer is 'same tools, worse UI', reject.",
+  "test": "Would a user who finds a tool here be able to find something they could NOT find by browsing the rest of Mr. Resource? If the answer is 'same tools, worse UI', reject.",
   "flags": "Pay-to-rank listings, scraped copies of other directories, dead submission forms, aggressive ads or pop-ups, stale data (last update more than a year old)."
  },
  "image-gen": {
@@ -82,7 +82,7 @@ window.MR_PHILOSOPHY = {
    "Dictation / voice-to-text (Wispr Flow)"
   ],
   "not": [
-   "Music streaming for listening (-> not a fit, Master Resource is a tools directory)",
+   "Music streaming for listening (-> not a fit, Mr. Resource is a tools directory)",
    "Video editors that only include audio as a side feature (-> video-gen)",
    "Meme sound buttons beyond a single novelty entry (-> fun)"
   ],
@@ -486,7 +486,7 @@ window.MR_PHILOSOPHY = {
  },
  "shopping": {
   "summary": "Stores, marketplaces and buying aids. Real merchants only; resellers of shared accounts get a warning.",
-  "purpose": "A home for entries whose job is buying something. It exists because India-specific bookstores and price tools had no functional category. Keep it small: Master Resource is a tools directory, not a mall.",
+  "purpose": "A home for entries whose job is buying something. It exists because India-specific bookstores and price tools had no functional category. Keep it small: Mr. Resource is a tools directory, not a mall.",
   "belongs": [
    "Online bookstores and second-hand marketplaces (BooksWagon, Crossword, Clankart Books, MyPustak)",
    "Shopping assistants and price comparison (Flash AI)"
