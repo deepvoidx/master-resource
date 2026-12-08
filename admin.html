@@ -94,7 +94,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
         </svg>
-        <input type="search" id="tools-search" placeholder="Search tools — starts matching from the first letter…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search tools"/>
+        <input type="search" id="tools-search" placeholder="Search tools — 1 letter = starts with, 2+ letters = contains…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search tools"/>
       </div>
       <div class="sort-wrap-inline">
         <span class="sort-label-sm">Sort:</span>
@@ -251,7 +251,7 @@
     <div id="tm-single-mode" style="display:grid;gap:12px;">
       <div><label>Name *</label><input id="tm-name" type="text" maxlength="100" placeholder="Tool name"/></div>
       <div><label>URL *</label><input id="tm-url" type="url" maxlength="500" placeholder="https://example.com"/></div>
-      <div><label>Description</label><input id="tm-desc" type="text" maxlength="200" placeholder="Short description of the tool"/></div>
+      <div><label>Description</label><input id="tm-desc" type="text" maxlength="400" placeholder="Short description of the tool"/></div>
       <div>
         <label>Categories (select one or more)</label>
         <div id="tm-cats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;"></div>
@@ -300,6 +300,18 @@
         <label for="cm-desc">Description / philosophy <span style="opacity:.7">(what belongs here, what doesn't)</span></label>
         <textarea id="cm-desc" maxlength="400" rows="3" placeholder="e.g. Tools you talk to in natural language to get answers or work done. Image/video generators go elsewhere."></textarea>
       </div>
+      <details id="cm-phil-box" class="cm-phil" open>
+        <summary>📖 Full philosophy <span style="opacity:.7">(shown in Categories &amp; hover hints)</span></summary>
+        <div style="display:grid;gap:10px;margin-top:8px;">
+          <div><label for="cm-p-summary">One-line summary</label><input id="cm-p-summary" type="text" maxlength="200" placeholder="Shown in the hover hint"/></div>
+          <div><label for="cm-p-purpose">Purpose</label><textarea id="cm-p-purpose" maxlength="600" rows="3"></textarea></div>
+          <div><label for="cm-p-belongs">Belongs <span style="opacity:.7">(one per line)</span></label><textarea id="cm-p-belongs" rows="4"></textarea></div>
+          <div><label for="cm-p-not">Does NOT belong <span style="opacity:.7">(one per line, add where it goes instead)</span></label><textarea id="cm-p-not" rows="4"></textarea></div>
+          <div><label for="cm-p-test">Litmus test</label><textarea id="cm-p-test" maxlength="400" rows="2"></textarea></div>
+          <div><label for="cm-p-flags">Red flags</label><textarea id="cm-p-flags" maxlength="500" rows="2"></textarea></div>
+          <div><label for="cm-p-note">Audit leads <span style="opacity:.7">(optional)</span></label><textarea id="cm-p-note" maxlength="400" rows="2"></textarea></div>
+        </div>
+      </details>
       <div><label>Icon (emoji)</label><input id="cm-icon" type="text" maxlength="4" placeholder="🤖"/></div>
       <div>
         <label>Colour</label>

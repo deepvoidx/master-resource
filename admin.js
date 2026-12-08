@@ -430,7 +430,7 @@ function renderPending() {
       '<div class="pend-fields">' +
         '<div><label>Edit Name</label><input class="pf-name" type="text" value="'+esc(item.name)+'" maxlength="100"/></div>' +
         '<div><label>Edit URL</label><input class="pf-url" type="url" value="'+esc(item.url)+'" maxlength="500"/></div>' +
-        '<div style="grid-column:1/-1"><label>Description</label><input class="pf-desc" type="text" maxlength="200" placeholder="Short description…"/></div>' +
+        '<div style="grid-column:1/-1"><label>Description</label><input class="pf-desc" type="text" maxlength="400" placeholder="Short description…"/></div>' +
         '<div style="grid-column:1/-1"><label>Tags (comma separated)</label><input class="pf-tags" type="text" placeholder="ai, free, creative"/></div>' +
       '</div>' +
       '<div><label>Categories</label><div class="pend-cats pf-cats">'+catChecks+'</div></div>' +
@@ -497,7 +497,7 @@ function renderPending() {
       }
       // Show preview
       var name  = sanitize(card.querySelector('.pf-name').value, 100);
-      var desc  = sanitize(card.querySelector('.pf-desc').value, 200);
+      var desc  = sanitize(card.querySelector('.pf-desc').value, 400);
       var url   = card.querySelector('.pf-url').value;
       var catEl = card.querySelector('.cat-check.checked input');
       var catId = catEl ? catEl.value : '';
@@ -521,7 +521,7 @@ function renderPending() {
 function approvePending(item, card) {
   var nameVal = sanitize(card.querySelector('.pf-name').value, 100);
   var rawUrl  = card.querySelector('.pf-url').value;
-  var desc    = sanitize(card.querySelector('.pf-desc').value, 200);
+  var desc    = sanitize(card.querySelector('.pf-desc').value, 400);
   var tagsRaw = card.querySelector('.pf-tags').value;
   var errEl   = card.querySelector('.pf-err');
 
@@ -645,42 +645,53 @@ function scoreText(hay, q, base) {
   if (p !== -1) return base - 30 - Math.min(p, 20) * 0.5;   // anywhere in the text; the earlier, the better
   return 0;
 }
-function toolTermScore(t, term, catMap) {
-  var tagOnly = term.charAt(0) === '#';
-  if (tagOnly) term = term.slice(1);
+// ── Admin search rules ──
+//   1 letter  -> only names STARTING with that letter (A-Z)
+//   2+ chars  -> names CONTAINING it anywhere (start > word start > middle), A-Z inside each group
+//   #word     -> tag search
+//   several words -> every word must appear somewhere in the name
+function nameMatchScore(name, term) {
+  var n = normSearch(name);
   if (!term) return 1;
-  var best = 0, s, i;
-  var multi = term.length >= 2;   // a single letter only looks at names / domains, so the list narrows immediately
-  if (multi) {
-    var tags = t.tags || [];
-    for (i = 0; i < tags.length; i++) { s = scoreText(normSearch(tags[i]), term, 60); if (s > best) best = s; }
-  }
-  if (tagOnly) return best;
-  s = scoreText(normSearch(t.name), term, 100); if (s > best) best = s;
-  var host = toolHost(t.url);
-  s = scoreText(multi ? host : host.replace(/\.[a-z0-9-]+$/, ''), term, 50); if (s > best) best = s;
-  if (multi) {
-    var ids = toolCatIds(t);
-    for (i = 0; i < ids.length; i++) {
-      var c = catMap[ids[i]] || {};
-      s = scoreText(normSearch((c.label||'')+' '+(c.short||'')+' '+ids[i]), term, 55); if (s > best) best = s;
-    }
-  }
-  if (term.length >= 3 && normSearch(t.description).indexOf(term) !== -1 && best < 20) best = 20;
+  if (term.length === 1) return n.indexOf(term) === 0 ? 100 : 0;
+  if (n.indexOf(term) === 0) return 100;
+  if (wordStarts(n, term)) return 90;
+  return n.indexOf(term) !== -1 ? 80 : 0;
+}
+function tagMatchScore(t, term) {
+  if (!term) return 1;
+  var tags = t.tags || [], best = 0, i, s;
+  for (i = 0; i < tags.length; i++) { s = scoreText(normSearch(tags[i]), term, 60); if (s > best) best = s; }
   return best;
 }
-// every typed word must match something; higher = better
+function toolTermScore(t, term, catMap, loose) {
+  if (term.charAt(0) === '#') return tagMatchScore(t, term.slice(1));
+  if (loose) {                                   // part of a multi-word query: plain "contains"
+    var n = normSearch(t.name), p = n.indexOf(term);
+    return p === 0 ? 100 : (p > 0 ? 80 : 0);
+  }
+  return nameMatchScore(t.name, term);
+}
+// every typed word must match; higher = better
 function toolSearchScore(t, q, catMap) {
   var terms = normSearch(q).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return 1;
-  var total = 0;
+  var total = 0, loose = terms.length > 1;
   for (var i = 0; i < terms.length; i++) {
-    var s = toolTermScore(t, terms[i], catMap);
+    var s = toolTermScore(t, terms[i], catMap, loose);
     if (!s) return 0;
     total += s;
   }
   return total;
 }
+// shared ordering for any search result list: best match first, then A-Z
+function byScoreThenName(a, b) {
+  return (b.s - a.s) || String(a.t.name||'').toLowerCase().localeCompare(String(b.t.name||'').toLowerCase()) || (a.i - b.i);
+}
+// security-warning convention: description starts with "SECURITY WARNING:"
+var WARN_RE = /^\s*(?:\u26A0\uFE0F?\s*)?SECURITY WARNING\s*:\s*/i;
+function isWarnDesc(d) { return WARN_RE.test(String(d||'')); }
+function stripWarn(d) { return String(d||'').replace(WARN_RE, ''); }
 var toolsRenderRaf = 0;
 function scheduleToolsRender(q) {
   toolsSearchQ = q;
@@ -749,7 +760,7 @@ function renderTools(q) {
     }
     row.innerHTML =
       '<div style="flex:1;min-width:0;">' +
-        '<div class="tool-row-name">'+esc(tool.name)+(isToolNew?'<span class="tool-row-new">NEW</span><span class="tool-row-new-days">'+esc(newDaysLeft)+'</span>':'')+'</div>' +
+        '<div class="tool-row-name"><span class="tool-row-name-text">'+esc(tool.name)+'</span>'+(isToolNew?'<span class="tool-row-new">NEW</span><span class="tool-row-new-days">'+esc(newDaysLeft)+'</span>':'')+(isWarnDesc(tool.description)?'<span class="tool-row-warn" title="Security warning — see the description">\u26A0 Warning</span>':'')+'</div>' +
         '<div class="tool-row-meta">'+esc(catMetaStr)+'&nbsp;·&nbsp;'+esc((tool.url||'').replace(/^https?:\/\//,'').split('/')[0])+'</div>' +
       '</div>' +
       '<div class="tool-row-badge">'+esc(tool.tags&&tool.tags.length?'#'+tool.tags.slice(0,2).join(' #'):'–')+'</div>' +
@@ -799,7 +810,7 @@ function renderTools(q) {
       '<div class="ie-grid">' +
         '<div><label>Name</label><input class="ie-name" type="text" value="'+esc(tool.name)+'" maxlength="100"/></div>' +
         '<div><label>URL</label><input class="ie-url" type="url" value="'+esc(tool.url||'')+'" maxlength="500"/></div>' +
-        '<div style="grid-column:1/-1"><label>Description</label><input class="ie-desc" type="text" value="'+esc(tool.description||'')+'" maxlength="200"/></div>' +
+        '<div style="grid-column:1/-1"><label>Description</label><input class="ie-desc" type="text" value="'+esc(tool.description||'')+'" maxlength="400"/></div>' +
         '<div style="grid-column:1/-1"><label>Tags</label><input class="ie-tags" type="text" value="'+esc((tool.tags||[]).join(', '))+'"/></div>' +
         '<div style="grid-column:1/-1"><label>Categories</label><div class="pend-cats ie-cats">'+catOpts+'</div></div>' +
         '<div style="grid-column:1/-1"><label>New Tag</label>' +
@@ -828,7 +839,7 @@ function renderTools(q) {
     inlineEdit.querySelector('.ie-save').addEventListener('click', function(){
       var nv = sanitize(inlineEdit.querySelector('.ie-name').value,100);
       var ru = inlineEdit.querySelector('.ie-url').value;
-      var dv = sanitize(inlineEdit.querySelector('.ie-desc').value,200);
+      var dv = sanitize(inlineEdit.querySelector('.ie-desc').value,400);
       var tv = inlineEdit.querySelector('.ie-tags').value;
       var ee = inlineEdit.querySelector('.ie-err');
       var ur = validateURL(ru);
@@ -983,7 +994,7 @@ function tmAddRow() {
   grid.innerHTML =
     '<div><label>Name *</label><input class="bm-name" type="text" maxlength="100" placeholder="Tool name"/></div>' +
     '<div><label>URL *</label><input class="bm-url" type="url" maxlength="500" placeholder="https://example.com"/></div>' +
-    '<div class="bm-full"><label>Description</label><input class="bm-desc" type="text" maxlength="200" placeholder="Short description…"/></div>' +
+    '<div class="bm-full"><label>Description</label><input class="bm-desc" type="text" maxlength="400" placeholder="Short description…"/></div>' +
     '<div class="bm-full"><label>Tags (comma separated, no #)</label><input class="bm-tags" type="text" placeholder="ai, free, creative"/></div>' +
     '<div class="bm-full" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">' +
       '<label class="cat-check bm-new-lbl"><input type="checkbox" class="bm-new-check"/> Mark as New</label>' +
@@ -1045,7 +1056,7 @@ document.getElementById('tm-save').addEventListener('click', function(){
     rows.forEach(function(row){
       var nv=sanitize(row.querySelector('.bm-name').value,100);
       var ru=row.querySelector('.bm-url').value;
-      var dv=sanitize(row.querySelector('.bm-desc').value,200);
+      var dv=sanitize(row.querySelector('.bm-desc').value,400);
       var tv=row.querySelector('.bm-tags').value;
       var re=row.querySelector('.bm-row-err');
       var cats=[];
@@ -1077,7 +1088,7 @@ document.getElementById('tm-save').addEventListener('click', function(){
   // ── SINGLE EDIT MODE — change detection ──
   var nameVal=sanitize(document.getElementById('tm-name').value,100);
   var rawUrl=document.getElementById('tm-url').value;
-  var desc=sanitize(document.getElementById('tm-desc').value,200);
+  var desc=sanitize(document.getElementById('tm-desc').value,400);
   var tagsRaw=document.getElementById('tm-tags').value;
   var urlRes=validateURL(rawUrl);
   if(!nameVal){errEl.textContent='Name required.';return;}
@@ -1169,7 +1180,7 @@ function bmAddRow() {
   grid.innerHTML =
     '<div><label>Name *</label><input class="bm-name" type="text" maxlength="100" placeholder="Tool name"/></div>' +
     '<div><label>URL *</label><input class="bm-url" type="url" maxlength="500" placeholder="https://example.com"/></div>' +
-    '<div class="bm-full"><label>Description</label><input class="bm-desc" type="text" maxlength="200" placeholder="Short description…"/></div>' +
+    '<div class="bm-full"><label>Description</label><input class="bm-desc" type="text" maxlength="400" placeholder="Short description…"/></div>' +
     '<div class="bm-full"><label>Tags (comma separated, no #)</label><input class="bm-tags" type="text" placeholder="ai, free, creative"/></div>' +
     '<div class="bm-full" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">' +
       '<label class="cat-check bm-new-lbl"><input type="checkbox" class="bm-new-check"/> Mark as New</label>' +
@@ -1255,7 +1266,7 @@ document.getElementById('bm-save').addEventListener('click', function() {
   rows.forEach(function(row) {
     var nameVal = sanitize(row.querySelector('.bm-name').value, 100);
     var rawUrl  = row.querySelector('.bm-url').value;
-    var desc    = sanitize(row.querySelector('.bm-desc').value, 200);
+    var desc    = sanitize(row.querySelector('.bm-desc').value, 400);
     var tagsRaw = row.querySelector('.bm-tags').value;
     var rowErr  = row.querySelector('.bm-row-err');
     var cats = [];
@@ -1313,8 +1324,11 @@ function renderBnList(q) {
   var list = document.getElementById('bn-tool-list');
   var tools = (S.toolsData && S.toolsData.tools) ? S.toolsData.tools : [];
   var filtered = q ? tools.filter(function(t){
-    return (t.name+' '+(t.description||'')).toLowerCase().includes(q.toLowerCase());
+    return toolSearchScore(t, q, {}) > 0;
   }) : tools.slice();
+  if (q && bnSortMode === 'default') {
+    filtered = filtered.map(function(t, i){ return { t:t, s:toolSearchScore(t, q, {}), i:i }; }).sort(byScoreThenName).map(function(r){ return r.t; });
+  }
   if (bnSortMode === 'az') {
     filtered = filtered.slice().sort(function(a,b){ return a.name.toLowerCase().localeCompare(b.name.toLowerCase()); });
   } else if (bnSortMode === 'recent') {
@@ -1375,7 +1389,7 @@ document.getElementById('bn-select-all').addEventListener('click', function(){
   var tools = (S.toolsData && S.toolsData.tools) ? S.toolsData.tools : [];
   var q = document.getElementById('bn-search').value;
   var filtered = q ? tools.filter(function(t){
-    return (t.name+' '+(t.description||'')).toLowerCase().includes(q.toLowerCase());
+    return toolSearchScore(t, q, {}) > 0;
   }) : tools;
   var allSelected = filtered.every(function(t){ return bnSelected.has(tools.indexOf(t)); });
   if (allSelected) {
@@ -1443,18 +1457,33 @@ var catsRenderRaf = 0;
 function catMatches(cat, q) {
   var terms = normSearch(q).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
-  var fields = [
-    [normSearch(cat.label), 100], [normSearch(cat.short), 90], [normSearch(cat.id), 80],
-    [normSearch(cat.description), 0]
-  ];
+  var names = [normSearch(cat.label), normSearch(cat.short), normSearch(cat.id)];
+  var desc = normSearch(cat.description);
   return terms.every(function(term){
-    for (var i = 0; i < 3; i++) if (scoreText(fields[i][0], term, fields[i][1]) > 0) return true;
-    return term.length >= 3 && fields[3][0].indexOf(term) !== -1;   // philosophy text only for 3+ chars
+    for (var i = 0; i < names.length; i++) {
+      if (term.length === 1 ? names[i].indexOf(term) === 0 : names[i].indexOf(term) !== -1) return true;
+    }
+    return term.length >= 3 && desc.indexOf(term) !== -1;   // philosophy text only for 3+ chars
   });
 }
 
-function philosophyHtml(id) {
-  var p = (window.MR_PHILOSOPHY || {})[id];
+// effective philosophy: edited copy saved on the category (tools.json) wins, code default is the fallback
+function getPhil(cat) {
+  if (!cat) return null;
+  if (cat.philosophy && typeof cat.philosophy === 'object') return cat.philosophy;
+  return (window.MR_PHILOSOPHY || {})[cat.id] || null;
+}
+function normPhil(p) {
+  p = p || {};
+  function one(v, max) { return sanitize(String(v == null ? '' : v).replace(/\s+/g, ' '), max); }
+  function many(a, max, n) { return (Array.isArray(a) ? a : []).map(function(x){ return one(x, max); }).filter(Boolean).slice(0, n); }
+  return { summary: one(p.summary, 200), purpose: one(p.purpose, 600), belongs: many(p.belongs, 200, 15), not: many(p.not, 200, 15),
+           test: one(p.test, 400), flags: one(p.flags, 500), note: one(p.note, 400) };
+}
+function philIsEmpty(p) { return !(p.summary || p.purpose || p.belongs.length || p.not.length || p.test || p.flags || p.note); }
+
+function philosophyHtml(cat) {
+  var p = getPhil(cat);
   if (!p) return '';
   function ul(a){ return '<ul>' + (a || []).map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; }
   return '<details class="cat-phil"><summary>📖 Full philosophy — what belongs &amp; what doesn’t</summary>' +
@@ -1497,7 +1526,7 @@ function renderCategories(q) {
         '<div style="font-weight:600;color:#ddddf0;font-size:.88rem;">'+esc(cat.label)+'</div>' +
         '<div style="font-size:.72rem;color:var(--mute);">ID: '+esc(cat.id)+'&nbsp;·&nbsp;'+toolCount+' tools</div>' +
         '<div class="cat-desc'+(cat.description?'':' empty')+'"'+(cat.description?' title="'+esc(cat.description)+'"':'')+'>'+(cat.description?esc(cat.description):'No philosophy yet — tap ✎ to describe what belongs here.')+'</div>' +
-        philosophyHtml(cat.id) +
+        philosophyHtml(cat) +
       '</div>' +
       '<div style="width:14px;height:14px;border-radius:50%;background:'+sc+';flex-shrink:0;"></div>' +
       '<div class="cat-move-btns">' +
@@ -1555,6 +1584,14 @@ function openCatModal(idx) {
   document.getElementById('cm-label').value = cat.label||'';
   document.getElementById('cm-short').value = cat.short||'';
   document.getElementById('cm-desc').value = cat.description||'';
+  var ph = normPhil(isNew ? null : getPhil(cat));
+  document.getElementById('cm-p-summary').value = ph.summary;
+  document.getElementById('cm-p-purpose').value = ph.purpose;
+  document.getElementById('cm-p-belongs').value = ph.belongs.join('\n');
+  document.getElementById('cm-p-not').value = ph.not.join('\n');
+  document.getElementById('cm-p-test').value = ph.test;
+  document.getElementById('cm-p-flags').value = ph.flags;
+  document.getElementById('cm-p-note').value = ph.note;
   document.getElementById('cm-icon').value = cat.icon||'';
   document.getElementById('cm-color').value = cat.color||'#6c63ff';
   document.getElementById('cm-color-text').value = cat.color||'#6c63ff';
@@ -1586,6 +1623,13 @@ document.getElementById('cm-save').addEventListener('click', function(){
   var icon  = sanitize(document.getElementById('cm-icon').value,4);
   var color = document.getElementById('cm-color').value;
   var desc  = sanitize(String(document.getElementById('cm-desc').value||'').replace(/\s+/g,' '),400);
+  var phil = normPhil({
+    summary: document.getElementById('cm-p-summary').value, purpose: document.getElementById('cm-p-purpose').value,
+    belongs: String(document.getElementById('cm-p-belongs').value||'').split(/\r?\n/), not: String(document.getElementById('cm-p-not').value||'').split(/\r?\n/),
+    test: document.getElementById('cm-p-test').value, flags: document.getElementById('cm-p-flags').value, note: document.getElementById('cm-p-note').value
+  });
+  var codeDefault = (window.MR_PHILOSOPHY || {})[id];
+  var storePhil = !philIsEmpty(phil) && !(codeDefault && JSON.stringify(phil) === JSON.stringify(normPhil(codeDefault)));   // unchanged code default is not duplicated into tools.json
   var errEl = document.getElementById('cm-err');
 
   if (!id)    { errEl.textContent='ID required.'; return; }
@@ -1599,6 +1643,7 @@ document.getElementById('cm-save').addEventListener('click', function(){
 
   var cat = { id:id, label:label, short:short||label, icon:icon||'📦', color:color };
   if (desc) cat.description = desc;
+  if (storePhil) cat.philosophy = phil;
   var btn = document.getElementById('cm-save');
   btn.disabled=true; btn.textContent='Saving…'; errEl.textContent='';
 
@@ -1608,6 +1653,7 @@ document.getElementById('cm-save').addEventListener('click', function(){
   else {
     S.toolsData.categories[editCatIdx] = Object.assign(S.toolsData.categories[editCatIdx], cat);
     if (!desc) delete S.toolsData.categories[editCatIdx].description;   // cleared in the form = removed
+    if (!storePhil) delete S.toolsData.categories[editCatIdx].philosophy;   // empty or back to the code default
   }
 
   apiPut('tools.json', S.toolsData, S.toolsSha, (isNew?'Add':'Edit')+' category: '+label)
@@ -1940,7 +1986,9 @@ function buildFavCard(tool) {
   if (tool.newUntil && new Date(tool.newUntil) > new Date()) {
     var b = document.createElement('span'); b.className = 'fcard-new'; b.textContent = 'New'; nameEl.appendChild(b);
   }
-  var descEl = document.createElement('div'); descEl.className = 'fcard-desc'; descEl.textContent = tool.description || '';
+  var warn = isWarnDesc(tool.description);
+  if (warn) { var wb = document.createElement('span'); wb.className = 'fcard-warn'; wb.textContent = '\u26A0 Warning'; nameEl.appendChild(wb); card.classList.add('is-warn'); }
+  var descEl = document.createElement('div'); descEl.className = 'fcard-desc' + (warn ? ' is-warn' : ''); descEl.textContent = warn ? stripWarn(tool.description) : (tool.description || ''); if (!warn && tool.description) descEl.title = tool.description;
   card.appendChild(nameEl); card.appendChild(descEl);
 
   if (linked) {
@@ -1980,7 +2028,7 @@ function renderFavourites() {
   var q = favsSearchQ, shown = items;
   if (q) {
     var catMap = {}; (S.toolsData.categories || []).forEach(function(c){ catMap[c.id] = c; });
-    shown = items.filter(function(t){ return toolSearchScore(t, q, catMap) > 0; });
+    shown = items.map(function(t, i){ return { t:t, s:toolSearchScore(t, q, catMap), i:i }; }).filter(function(r){ return r.s > 0; }).sort(byScoreThenName).map(function(r){ return r.t; });
   }
   if (cnt) cnt.textContent = q ? (shown.length + ' of ' + items.length) : items.length;
   updateTabCounts();
@@ -2036,7 +2084,7 @@ function renderFavPicker() {
     var sc = favAddQ ? toolSearchScore(t, favAddQ, catMap) : 1;
     if (sc > 0) rows.push({ t:t, s:sc, i:i });
   });
-  if (favAddQ) rows.sort(function(a, b){ return (b.s - a.s) || (a.i - b.i); });
+  if (favAddQ) rows.sort(byScoreThenName);
   list.innerHTML = '';
   if (!rows.length) { list.innerHTML = '<div class="empty-state" style="padding:24px 10px;"><div>No tools found</div></div>'; return; }
   var frag = document.createDocumentFragment();
@@ -2117,7 +2165,7 @@ document.getElementById('fav-io-import').addEventListener('click', function(){
     hint.innerHTML = '';
     var b = document.createElement('b'); b.textContent = (cat.icon || '') + ' ' + (cat.label || cat.id);
     var d = document.createElement('span');
-    var ph = (window.MR_PHILOSOPHY || {})[cat.id];
+    var ph = getPhil(cat);
     d.textContent = cat.description ? cat.description : (ph && ph.summary ? ph.summary : 'No philosophy written yet — add one from the Categories tab (✎).');
     hint.appendChild(b); hint.appendChild(d);
     hint.classList.add('show');
