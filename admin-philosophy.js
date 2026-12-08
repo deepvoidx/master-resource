@@ -70,7 +70,7 @@ window.MR_PHILOSOPHY = {
   ],
   "test": "If I removed the AI, would there be no product? A normal editor with one AI button is not video-gen.",
   "flags": "Clone/lookalike names of famous models (SoraAI vs the official Sora), waitlist-only products presented as live, credit systems that make free tiers useless, deepfake-oriented marketing.",
-  "note": "Audit lead: Sora (OpenAI) and SoraAI both appear. Verify which is official and whether both still deserve a slot."
+  "note": "Sora (OpenAI) was removed: OpenAI discontinued the Sora app and API in 2026. SoraAI is an unofficial multi-model reseller and is flagged as such. Rule: before listing any model-branded product, check that the product still exists."
  },
  "audio": {
   "summary": "Music, voice, sound effects and speech tools: generating, finding or cleaning audio.",
@@ -106,7 +106,7 @@ window.MR_PHILOSOPHY = {
   ],
   "test": "Does a designer use it to MAKE or DRESS a visual, or to be inspired for one? If it is generating the whole image from words, it is image-gen.",
   "flags": "Asset sites with unclear licences or scraped copyrighted PNGs, download buttons that are ad traps, sites that gate 'free' behind signup spam.",
-  "note": "ArtStudio.com is UNVERIFIED and should be confirmed or removed. Design Arena moved to ai-directories as a benchmark."
+  "note": "Design Arena moved to ai-directories as a benchmark. ArtStudio.com sits in other with design as secondary because it is an art site, not a design tool."
  },
  "writing": {
   "summary": "Tools that help you write, edit, rephrase or structure text.",
@@ -233,7 +233,7 @@ window.MR_PHILOSOPHY = {
   ],
   "test": "Can the site be opened without a fake-download or redirect chain, and is its legal status honestly described in the description?",
   "flags": "Pop-up redirects, forced extension installs, domain hopping (cinehd.cc / cinehd.dev are two entries for the same kind of site), 'HD' download buttons, no HTTPS.",
-  "note": "Film stills and clip-search tools moved out (design-resources, content). Piracy-adjacent entries should carry a consistent warning prefix; StreamUFC is UNVERIFIED."
+  "note": "Film stills and clip-search tools moved out (design-resources, content). StreamUFC is kept: free UFC streaming via Discord (curator-confirmed). It is unlicensed, so its description carries a warning and the official options (Paramount+ in the US, UFC Fight Pass elsewhere). Piracy-adjacent entries should carry a consistent warning prefix."
  },
  "security": {
   "summary": "Defensive security and privacy: check links/emails, harden, run privately, learn security hands-on.",
@@ -378,7 +378,7 @@ window.MR_PHILOSOPHY = {
   ],
   "test": "If I give it one goal and walk away, does it plan and carry out several steps itself?",
   "flags": "Agents requesting full filesystem/browser access with no sandbox, crypto-token agents, MiroFish-style projects with unclear provenance, 'autonomous' marketing claims with no demo.",
-  "note": "Audit lead: Okara Influencer Agent, MiroFish and MiroFish Homes need verification that they are real, distinct, working agents."
+  "note": "MiroFish Homes was removed: the MiroFish project's own FAQ says mirofish.homes is not official. The real project is listed with its official site noted. Okara Influencer Agent is paid."
  },
  "public-knowledge": {
   "summary": "Live and official information: real-time monitors, news, government and public-data portals.",
@@ -412,7 +412,7 @@ window.MR_PHILOSOPHY = {
   ],
   "test": "Would the same tool be useless or irrelevant outside India? If not, it does not need this category.",
   "flags": "Lookalike .gov domains, fee-charging middlemen for free government services, fake scholarship/job portals.",
-  "note": "Now always a SECONDARY category. No tool has india as primary, so do not use it for card colour or counts of 'primary' tools. CreatorIQ India Rate Guide is UNVERIFIED."
+  "note": "Now always a SECONDARY category. No tool has india as primary, so do not use it for 'primary' counts. CreatorIQ India Rate Guide was verified as a live site, but its figures differ from other India rate guides."
  },
  "osint": {
   "summary": "Open-source intelligence: identity, face, device and infrastructure reconnaissance. Strict safety framing.",
@@ -499,5 +499,22 @@ window.MR_PHILOSOPHY = {
   "test": "Is the main action 'buy / sell / compare price'?",
   "flags": "Shared-account resellers, no returns policy, fake discounts, unknown merchants.",
   "note": "Oxaam resells shared logins to premium subscriptions. It is parked here with its warning but should be deleted."
+ },
+ "other": {
+  "summary": "Temporary home for real entries that fit nowhere. Review often; promote clusters into proper categories.",
+  "purpose": "A pressure valve so the directory never forces a tool into the wrong category just to keep it. Entries here are kept deliberately, not forgotten. It is a waiting room, not a destination.",
+  "belongs": [
+   "Real, working sites that are not tools in any existing sense (art or portfolio sites, one-off curiosities)",
+   "Entries you want to keep but whose category does not exist yet",
+   "Items awaiting a decision on where they belong"
+  ],
+  "not": [
+   "Anything that fits an existing category (use it, with a secondary here if needed)",
+   "Dead, shut-down or scam sites (-> remove, do not park)",
+   "Duplicates of entries elsewhere"
+  ],
+  "test": "Could I name the category this belongs in? If yes, put it there. If three entries here share a theme, create that category and move them.",
+  "flags": "Becoming a dumping ground: if this passes about 15 entries, run a clean-up pass.",
+  "note": "Currently holds ArtStudio.com (an art studio site, not the ArtStudio Pro app), with design as a secondary."
  }
 };
