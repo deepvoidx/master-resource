@@ -729,3 +729,14 @@ input[type=checkbox],input[type=radio]{
 .stat-card.warn .stat-card-num{color:#f87171;}
 .bar-fill.warn-bar{background:#f87171;}
 .stats-foot{font-size:.7rem;color:var(--mute);margin-top:16px;line-height:1.6;}
+
+/* ── category philosophy panel ── */
+.cat-phil{margin-top:6px;font-size:.74rem;line-height:1.55;color:#b4b4d6;}
+.cat-phil summary{cursor:pointer;color:#a9a4ff;font-weight:600;padding:4px 0;list-style:none;-webkit-tap-highlight-color:transparent;}
+.cat-phil summary::-webkit-details-marker{display:none;}
+.cat-phil[open] summary{margin-bottom:4px;}
+.cat-phil p{margin:6px 0;word-break:break-word;}
+.cat-phil b{color:#e4e4f6;}
+.cat-phil ul{margin:3px 0 6px;padding-left:18px;}
+.cat-phil li{margin:2px 0;word-break:break-word;}
+.cat-phil-note{border-left:2px solid rgba(250,204,21,.6);padding-left:8px;color:#d9cf9a;}

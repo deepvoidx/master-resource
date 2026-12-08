@@ -187,7 +187,7 @@
         <button class="btn btn-primary btn-sm" id="fav-add-btn">＋ Add tools</button>
       </div>
     </div>
-    <p class="fav-note">Private to you: saved in this browser only, never written to the site or the repo. Tools come from the same list as the public page.</p>
+    <p class="fav-note">Saved permanently in the repo (<code>admin-favourites.json</code>) and mirrored in this browser, so clearing your browser cannot lose them. Tools come from the same list as the public page. <span id="fav-sync"></span></p>
     <div class="tools-controls">
       <div class="admin-search" style="flex:1;min-width:180px;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -379,7 +379,7 @@
 <div class="modal-bg hidden" id="fav-io-modal">
   <div class="modal-box" style="width:min(520px,100%);">
     <div class="modal-title">⇅ Backup / Restore Favourites</div>
-    <p style="font-size:.78rem;color:var(--mute);margin-bottom:10px;">Favourites live in this browser only. Copy the text below to move them to another device, or paste a backup here and import (merges with what you have).</p>
+    <p style="font-size:.78rem;color:var(--mute);margin-bottom:10px;">Your favourites are stored permanently in the repo; this is just a manual backup. Copy the text below to keep a spare, or paste a backup here and import (merges with what you have).</p>
     <textarea id="fav-io-text" rows="7" spellcheck="false" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.72rem;"></textarea>
     <div id="fav-io-msg" style="font-size:.76rem;min-height:16px;margin-top:8px;color:var(--mute);"></div>
     <div class="modal-actions">
@@ -398,6 +398,7 @@
   <span class="ut-close" id="ut-close">&#10005;</span>
   <div class="ut-progress" id="ut-progress"></div>
 </div>
+<script src="admin-philosophy.js"></script>
 <script src="admin.js"></script>
 </body>
 </html>

@@ -259,7 +259,7 @@ function loadData() {
       // pending.json might not exist yet
       S.pendingData = { pending:[] }; S.pendingSha = null;
     }).then(function(d){ if(d){ S.pendingData = d.content; S.pendingSha = d.sha; } }),
-    Promise.resolve()
+    favLoadRemote()
   ]).then(function(){
     S.loadedAt = new Date();
     renderPending();
@@ -636,12 +636,13 @@ function wordStarts(hay, q) {
   for (var i = 0; i < w.length; i++) if (w[i] && w[i].indexOf(q) === 0) return true;
   return false;
 }
-// field score: starts-with > a word starts with > contains (contains needs 2+ chars)
+// field score: starts-with > a word starts with > contains anywhere (any length, so 1 letter already narrows)
 function scoreText(hay, q, base) {
   if (!hay) return 0;
   if (hay.indexOf(q) === 0) return base;
   if (wordStarts(hay, q)) return base - 10;
-  if (q.length >= 2 && hay.indexOf(q) !== -1) return base - 30;
+  var p = hay.indexOf(q);
+  if (p !== -1) return base - 30 - Math.min(p, 20) * 0.5;   // anywhere in the text; the earlier, the better
   return 0;
 }
 function toolTermScore(t, term, catMap) {
@@ -657,7 +658,7 @@ function toolTermScore(t, term, catMap) {
   if (tagOnly) return best;
   s = scoreText(normSearch(t.name), term, 100); if (s > best) best = s;
   var host = toolHost(t.url);
-  s = multi ? scoreText(host, term, 70) : (host.indexOf(term) === 0 ? 70 : 0); if (s > best) best = s;
+  s = scoreText(multi ? host : host.replace(/\.[a-z0-9-]+$/, ''), term, 50); if (s > best) best = s;
   if (multi) {
     var ids = toolCatIds(t);
     for (i = 0; i < ids.length; i++) {
@@ -710,7 +711,7 @@ function renderTools(q) {
   });
   filtered = filtered.slice();
   if (q && S.toolsSortMode === 'default') {
-    filtered.sort(function(a, b){ var ra = rank.get(a), rb = rank.get(b); return (rb.s - ra.s) || (ra.i - rb.i); });
+    filtered.sort(function(a, b){ var ra = rank.get(a), rb = rank.get(b); return (rb.s - ra.s) || String(a.name||'').toLowerCase().localeCompare(String(b.name||'').toLowerCase()) || (ra.i - rb.i); });
   }
   // Sort / Filter
   if (S.toolsSortMode === 'new') {
@@ -1452,6 +1453,19 @@ function catMatches(cat, q) {
   });
 }
 
+function philosophyHtml(id) {
+  var p = (window.MR_PHILOSOPHY || {})[id];
+  if (!p) return '';
+  function ul(a){ return '<ul>' + (a || []).map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; }
+  return '<details class="cat-phil"><summary>📖 Full philosophy — what belongs &amp; what doesn’t</summary>' +
+    '<p><b>Purpose.</b> ' + esc(p.purpose) + '</p>' +
+    '<b>Belongs</b>' + ul(p.belongs) + '<b>Does NOT belong</b>' + ul(p.not) +
+    '<p><b>Litmus test.</b> ' + esc(p.test) + '</p>' +
+    '<p><b>Red flags.</b> ' + esc(p.flags) + '</p>' +
+    (p.note ? '<p class="cat-phil-note"><b>Audit leads.</b> ' + esc(p.note) + '</p>' : '') +
+  '</details>';
+}
+
 function renderCategories(q) {
   q = (q !== undefined) ? q : catsSearchQ;
   catsSearchQ = q;
@@ -1483,6 +1497,7 @@ function renderCategories(q) {
         '<div style="font-weight:600;color:#ddddf0;font-size:.88rem;">'+esc(cat.label)+'</div>' +
         '<div style="font-size:.72rem;color:var(--mute);">ID: '+esc(cat.id)+'&nbsp;·&nbsp;'+toolCount+' tools</div>' +
         '<div class="cat-desc'+(cat.description?'':' empty')+'"'+(cat.description?' title="'+esc(cat.description)+'"':'')+'>'+(cat.description?esc(cat.description):'No philosophy yet — tap ✎ to describe what belongs here.')+'</div>' +
+        philosophyHtml(cat.id) +
       '</div>' +
       '<div style="width:14px;height:14px;border-radius:50%;background:'+sc+';flex-shrink:0;"></div>' +
       '<div class="cat-move-btns">' +
@@ -1820,9 +1835,52 @@ function favClean(arr) {
   return out.slice(0, 2000);
 }
 function favLoad() { try { return favClean(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')); } catch (e) { return []; } }
+var FAV_FILE = 'admin-favourites.json';
+var favRemote = { sha:null, state:'unknown' };        // unknown | ok | missing | error
+var favPushT = 0, favPushing = false, favDirty = false, favRetries = 0;
+function favStatus(txt, bad) {
+  var el = document.getElementById('fav-sync'); if (!el) return;
+  el.textContent = txt; el.style.color = bad ? '#f87171' : 'var(--mute)';
+}
+// Debounced commit of the favourites list into the repo; one write at a time, one retry path for sha conflicts
+function favPush() {
+  if (!S.token || favRemote.state === 'unknown' || favRemote.state === 'error') { favStatus('Not synced to the repo — kept in this browser only.', true); return; }
+  if (favPushing) { favDirty = true; return; }
+  favPushing = true; favDirty = false;
+  var payload = { v:1, favourites:favs.map(function(f){ return { k:f.k, n:f.n }; }) };
+  favStatus('Saving to the repo…');
+  apiPut(FAV_FILE, payload, favRemote.sha, 'Update favourites')
+    .then(function(res){ favRemote.sha = res.content.sha; favRemote.state = 'ok'; favRetries = 0; favStatus('Saved permanently in the repo ✓'); })
+    .catch(function(e){
+      if (/^(409|422)/.test(e.message) && favRetries < 3) {
+        favRetries++;
+        return apiGet(FAV_FILE).then(function(d){ favRemote.sha = d.sha; favRemote.state = 'ok'; favDirty = true; })
+          .catch(function(){ favStatus('Sync failed — kept in this browser.', true); });
+      }
+      favStatus('Sync failed — kept in this browser. ' + String(e.message || '').slice(0, 60), true);
+    })
+    .then(function(){ favPushing = false; if (favDirty) favPush(); });
+}
 function favSave() {
-  try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); return true; }
-  catch (e) { toast('Could not save favourites — browser storage is blocked', '⚠️'); return false; }
+  var ok = true;
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); }
+  catch (e) { ok = false; toast('Could not save favourites in this browser — relying on the repo copy', '⚠️'); }
+  clearTimeout(favPushT); favPushT = setTimeout(favPush, 1200);
+  return ok;
+}
+// Called once after login: the repo copy is the source of truth; if none exists yet, seed it from this browser
+function favLoadRemote() {
+  return apiGet(FAV_FILE).then(function(d){
+    favRemote.sha = d.sha; favRemote.state = 'ok';
+    favs = favClean(d.content && d.content.favourites);
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) {}
+    favStatus('Saved permanently in the repo ✓');
+  }).catch(function(e){
+    if (/^404/.test(String(e.message))) {
+      favRemote.state = 'missing';
+      if (favs.length) { favStatus('Creating the permanent copy…'); favPush(); } else favStatus('Saved permanently in the repo once you add a favourite.');
+    } else { favRemote.state = 'error'; favStatus('Could not reach the repo copy — showing this browser’s list.', true); }
+  });
 }
 favs = favLoad();
 // one-off cleanup: the removed Analytics tab stored a URL here
@@ -2059,7 +2117,8 @@ document.getElementById('fav-io-import').addEventListener('click', function(){
     hint.innerHTML = '';
     var b = document.createElement('b'); b.textContent = (cat.icon || '') + ' ' + (cat.label || cat.id);
     var d = document.createElement('span');
-    d.textContent = cat.description ? cat.description : 'No philosophy written yet — add one from the Categories tab (✎).';
+    var ph = (window.MR_PHILOSOPHY || {})[cat.id];
+    d.textContent = cat.description ? cat.description : (ph && ph.summary ? ph.summary : 'No philosophy written yet — add one from the Categories tab (✎).');
     hint.appendChild(b); hint.appendChild(d);
     hint.classList.add('show');
     clearTimeout(timer); timer = setTimeout(hide, 6000);
