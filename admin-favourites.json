@@ -48,6 +48,10 @@
     {
       "k": "hop.earth",
       "n": "Hop.Earth"
+    },
+    {
+      "k": "radio.garden/settings",
+      "n": "Radio Garden"
     }
   ]
 }
